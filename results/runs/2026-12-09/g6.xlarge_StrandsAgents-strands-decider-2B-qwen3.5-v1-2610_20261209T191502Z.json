@@ -1,0 +1,26 @@
+{
+  "run_id": "g6.xlarge_StrandsAgents-strands-decider-2B-qwen3.5-v1-2610_20261209T191502Z",
+  "timestamp_utc": "2026-12-09T19:15:46Z",
+  "model": "StrandsAgents/strands-decider-2B-qwen3.5-v1-2610",
+  "model_revision": "main",
+  "instance_type": "g6.xlarge",
+  "accelerator": "L4",
+  "backend": "strands-decider",
+  "backend_version": "0.0.0+workspace-HEAD-e816f02a",
+  "workload": {
+    "name": "strands-decider-standard",
+    "concurrency": 16,
+    "prompt_tokens": 256,
+    "output_tokens": 4,
+    "num_requests": 403
+  },
+  "metrics": {
+    "latency_ms_p50": 186.73,
+    "latency_ms_p95": 719.71,
+    "latency_ms_p99": 719.71,
+    "throughput_rps": 6.8381,
+    "cost_usd_per_hour": 0.8048,
+    "cost_usd_per_1k_requests": 0.008173
+  },
+  "notes": "Part 1 canary cell. Server: g6.xlarge in us-east-1d via CR cr-050907d5fb684de7b (InstanceMatchCriteria=targeted). Client: c7i.xlarge on-demand in same AZ, intra-VPC. Driver: Deep Learning Base GPU OSS Ubuntu 22.04 AMI; backend --device cuda with flash-linear-attention + causal-conv1d. 0 failures across concurrency 1/4/16/32, no OOMs/crashes. Throughput is nearly flat from concurrency 4 upward \u2014 the server saturates at ~6.84 RPS and higher concurrency only trades latency, confirming single-L4 is batch-bound on the 2B model."
+}

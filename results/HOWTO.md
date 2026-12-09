@@ -1,0 +1,336 @@
+# HOWTO — run one (model, instance) cell end-to-end
+
+Audience: a sibling sub-agent running one Part 1 cell against a different
+instance type. The canary that produced this file ran `g6.xlarge` + the 2B qwen
+model; four more cells (`g6e.xlarge`, `trn1.2xlarge`, `c7i.2xlarge`,
+`c6g.2xlarge`) share the same recipe but vary the places called out in the
+"What to adapt vs. copy verbatim" section at the bottom.
+
+The script `results/scripts/run_cell.sh` is the mechanical form of these
+instructions. Read this file first to understand what it does and why; use the
+script when you want to hit the button. If you depart from the script, update
+both.
+
+## 0. Preconditions
+
+* Working directory is a clean worktree of this repo on branch
+  `perf/model-instance-eval`. All commits produced here stay on that branch.
+* Your Capacity Reservation (CR) for the target instance exists and is `active`
+  with `InstanceMatchCriteria=targeted`. Confirm:
+  ```sh
+  aws ec2 describe-capacity-reservations --region <REGION> \
+    --capacity-reservation-ids <CR_ID> \
+    --query 'CapacityReservations[0].{State:State,Avail:AvailableInstanceCount,AZ:AvailabilityZone}'
+  ```
+* Reserved IDs/AZs are tracked in `results/reservations.md`. Pin the client's
+  AZ to the server's AZ so network latency is intra-AZ.
+* AWS credentials refreshed in the current shell:
+  ```sh
+  ada credentials update --account 905418241359 --role Admin --once
+  aws sts get-caller-identity   # expect Arn ends in /Admin/<alias>
+  ```
+
+## 1. Reusable AWS fixtures (already created by the canary — don't recreate)
+
+Created once by the canary and reused across cells:
+
+| Resource | Name / ID | Notes |
+|---|---|---|
+| IAM role | `strands-decider-perf-bench-role` | trusts `ec2.amazonaws.com`; attached `AmazonSSMManagedInstanceCore`, `AmazonS3FullAccess` |
+| Instance profile | `strands-decider-perf-bench-profile` | binds the above role |
+| Security group | `strands-decider-perf-bench-sg` (us-east-1 default VPC) | ingress TCP/8000 from itself; attach to both server and client |
+| S3 bucket | `strands-decider-perf-bench-905418241359` | us-east-1 |
+
+If your cell is in a different region (e.g. `ap-northeast-1` for `g6e.xlarge`),
+you need region-local versions. The script creates the SG on first use, but
+the IAM role/profile is global, and the S3 bucket is regional — you should
+create a sibling bucket in that region (reuse the name pattern, suffix
+`-tokyo` or similar) and change `BUCKET=` in `server-bootstrap.sh` /
+`client-bootstrap.sh` accordingly.
+
+## 2. Upload the source tarball
+
+The runner doesn't need GitHub — it reads from S3 to pin an exact code state:
+
+```sh
+git archive --format=tar HEAD | gzip > /tmp/sd.tgz
+aws s3 cp /tmp/sd.tgz s3://strands-decider-perf-bench-905418241359/code/strands-decider-HEAD.tar.gz
+```
+
+Do this once per campaign, right before launching cells. If you commit between
+cells and want the updated code picked up, re-upload.
+
+## 3. Resolve AMIs
+
+```sh
+SERVER_AMI=$(aws ssm get-parameter --region <REGION> \
+  --name /aws/service/deeplearning/ami/x86_64/base-oss-nvidia-driver-gpu-ubuntu-22.04/latest/ami-id \
+  --query 'Parameter.Value' --output text)
+CLIENT_AMI=$(aws ssm get-parameter --region <REGION> \
+  --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-6.1-x86_64 \
+  --query 'Parameter.Value' --output text)
+```
+
+`SERVER_AMI` already has the NVIDIA driver, CUDA toolkit, and uv dependencies
+you need. `CLIENT_AMI` is AL2023 x86_64 — small, cheap, no GPU.
+
+Notes for non-GPU server rows:
+
+* `c7i.2xlarge`, `c6g.2xlarge`: use the AL2023 AMI for the server too. Skip
+  `--extra cuda` and the `causal-conv1d` step — install only `--extra benchmark`
+  and no extra for `--device cpu`. Update `server-bootstrap.sh` accordingly.
+* `trn1.2xlarge`: use the Neuron AMI (`/aws/service/neuron/.../latest/ami-id`)
+  and follow the strands-decider Neuron docs for how to wire the backend. The
+  benchmark plumbing is identical from the client's perspective.
+* `c6g.2xlarge` is Graviton (ARM64); use the ARM64 AL2023 AMI
+  (`/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-6.1-arm64`).
+
+## 4. Launch server + client
+
+Same AZ, into the CR, with both in the same security group:
+
+```sh
+# server into the CR:
+aws ec2 run-instances --region <REGION> \
+  --image-id $SERVER_AMI --instance-type g6.xlarge \
+  --subnet-id <DEFAULT_SUBNET_IN_AZ> \
+  --security-group-ids sg-... \
+  --iam-instance-profile Name=strands-decider-perf-bench-profile \
+  --capacity-reservation-specification CapacityReservationTarget={CapacityReservationId=<CR_ID>} \
+  --block-device-mappings 'DeviceName=/dev/sda1,Ebs={VolumeSize=200,VolumeType=gp3,DeleteOnTermination=true}' \
+  --metadata-options 'HttpTokens=required,HttpEndpoint=enabled' \
+  --tag-specifications 'ResourceType=instance,Tags=[{Key=Project,Value=strands-decider-perf},{Key=Owner,Value=ncclegg},{Key=Name,Value=sd-bench-server-g6.xlarge},{Key=Role,Value=server}]'
+
+# client, on-demand, same AZ, no CR:
+aws ec2 run-instances --region <REGION> \
+  --image-id $CLIENT_AMI --instance-type c7i.xlarge \
+  --subnet-id <DEFAULT_SUBNET_IN_AZ> \
+  --security-group-ids sg-... \
+  --iam-instance-profile Name=strands-decider-perf-bench-profile \
+  --block-device-mappings 'DeviceName=/dev/xvda,Ebs={VolumeSize=50,VolumeType=gp3,DeleteOnTermination=true}' \
+  --metadata-options 'HttpTokens=required,HttpEndpoint=enabled' \
+  --tag-specifications 'ResourceType=instance,Tags=[{Key=Project,Value=strands-decider-perf},{Key=Owner,Value=ncclegg},{Key=Name,Value=sd-bench-client-c7i.xlarge},{Key=Role,Value=client}]'
+```
+
+Wait for `instance-running` AND for SSM to show both `PingStatus=Online` in
+`ssm describe-instance-information`.
+
+## 5. Bootstrap the server
+
+Via `aws ssm send-command AWS-RunShellScript`. The script (uploaded to
+`s3://<bucket>/scripts/server-bootstrap.sh`) does:
+
+```sh
+# ubuntu user (DL AMI)
+curl -LsSf https://astral.sh/uv/install.sh | sh                            # ~/.local/bin/uv
+mkdir -p /home/ubuntu/strands-decider
+aws s3 cp s3://.../code/strands-decider-HEAD.tar.gz /tmp/sd.tgz
+tar -xzf /tmp/sd.tgz -C /home/ubuntu/strands-decider
+cd /home/ubuntu/strands-decider
+uv sync --extra cuda --extra benchmark
+uv pip install causal-conv1d --no-build-isolation      # CUDA C++ compile — slow (~3-5 min)
+nohup uv run strands-decider serve <MODEL> \
+      --host 0.0.0.0 --port 8000 > ~/sd-server.log 2>&1 &
+```
+
+Track the SSM invocation's `CommandId` and poll
+`aws ssm get-command-invocation`. Expect ~8-12 min on `g6.xlarge`: uv sync
+is fast (<2 min), the big chunks are `pip install torch` (preinstalled in
+`uv sync` so free) and the `causal-conv1d` C++ compile against CUDA.
+
+## 6. Bootstrap the client
+
+Smaller — just the lightweight benchmark project (no torch, no CUDA):
+
+```sh
+dnf install -y git tar gzip gcc python3.11 python3.11-devel
+curl -LsSf https://astral.sh/uv/install.sh | sh
+aws s3 cp s3://.../code/strands-decider-HEAD.tar.gz /tmp/sd.tgz
+tar -xzf /tmp/sd.tgz -C /home/ec2-user/strands-decider
+cd /home/ec2-user/strands-decider
+uv sync --project benchmark
+```
+
+Takes ~90 seconds.
+
+## 7. Wait for `/health`
+
+From the client (so you also prove the SG/routing works):
+
+```sh
+for i in $(seq 1 120); do
+  curl -fsS http://<SERVER_PRIVATE_IP>:8000/health && exit 0
+  sleep 10
+done
+```
+
+The server's `/health` only comes up after the model has finished loading from
+HF Hub. Expect ~2-4 min on `g6.xlarge` for the 2B model on first pull; the HF
+cache persists in `~/.cache/huggingface/` so subsequent runs on a reused
+instance are faster.
+
+## 8. Install `environment.yaml` on the client
+
+The benchmark runner looks under
+`benchmark/environments/<env-name>/environment.yaml`. That directory is
+gitignored, so write it on the client only:
+
+```yaml
+name: g6.xlarge-us-east-1d
+models:
+  - StrandsAgents/strands-decider-2B-qwen3.5-v1-2610
+endpoint: http://<SERVER_PRIVATE_IP>:8000
+timeout_s: 300
+lifecycle:
+  type: external
+pricing:
+  hourly_usd: 0.8048    # the server instance hourly on-demand price in its region
+```
+
+`timeout_s: 300` is important — the first throughput point at concurrency 32
+is substantially slower than smoke and will trip the default 120 s timeout
+on smaller GPUs.
+
+## 9. Run the benchmarks
+
+Via one SSM invocation per command — smoke, then standard:
+
+```sh
+cd /home/ec2-user/strands-decider
+PYTHONPATH=src uv run --project benchmark python -m benchmark.runner run \
+  g6.xlarge-us-east-1d StrandsAgents/strands-decider-2B-qwen3.5-v1-2610 --smoke
+
+PYTHONPATH=src uv run --project benchmark python -m benchmark.runner run \
+  g6.xlarge-us-east-1d StrandsAgents/strands-decider-2B-qwen3.5-v1-2610
+```
+
+Artifacts land under:
+
+```
+benchmark/environments/g6.xlarge-us-east-1d/runs/<model-slug>/
+  manifest.json
+  summary.json
+  summary.csv
+  throughput-vs-concurrency.png
+  latency-vs-input-length.png
+  smoke/
+```
+
+The first standard run becomes the baseline. If you re-run on the same host,
+later standard runs land in `candidate/` and you compare with
+`benchmark.runner compare`.
+
+## 10. Pull artifacts back and record the run
+
+On the client:
+
+```sh
+cd /home/ec2-user/strands-decider/benchmark/environments/<env>
+tar -czf /tmp/artifacts.tgz runs
+aws s3 cp /tmp/artifacts.tgz s3://.../artifacts/<run-label>.tgz
+```
+
+On your laptop:
+
+```sh
+mkdir -p results/runs/<YYYY-MM-DD>/<run-label>
+aws s3 cp s3://.../artifacts/<run-label>.tgz /tmp/a.tgz
+tar -xzf /tmp/a.tgz -C results/runs/<YYYY-MM-DD>/<run-label> --strip-components=1
+```
+
+Then:
+
+* Write `results/runs/<YYYY-MM-DD>/<run-label>.json` matching
+  `results/runs/_schema.json` — see this canary's file for the shape.
+* Append one row to `results/summary.csv` for the standard run.
+
+## 11. Tear down
+
+```sh
+aws ec2 terminate-instances --region <REGION> --instance-ids $SERVER_ID $CLIENT_ID
+```
+
+Do **not** cancel the Capacity Reservation — the operator wants the pool held
+for later runs. Leave the IAM role, instance profile, S3 bucket, and SG;
+future cells reuse them.
+
+## Gotchas
+
+### Gotcha 1 — `strands-decider serve` defaults to loopback
+`strands-decider serve <MODEL>` with no `--host` binds `127.0.0.1`, so the
+client in another instance gets `connection refused`. Always pass
+`--host 0.0.0.0 --port 8000`. Builder-security: this is intentional for the
+canary (private subnet, SG limited to a single peer on 8000); if you're ever
+tempted to open 8000 to the internet, don't — add Midway/SigV4 instead.
+
+### Gotcha 2 — `causal-conv1d` is intentionally missing from `--extra cuda`
+The `cuda` extra only installs `flash-linear-attention`. `causal-conv1d`
+compiles C++/CUDA against the local toolkit and must be installed as a
+separate step with `--no-build-isolation`. On the DL Base GPU Ubuntu AMI
+this compile takes 3-5 minutes. If you skip it, the server crashes on the
+first request with an ImportError inside Gated DeltaNet.
+
+### Gotcha 3 — `benchmark/environments/` is gitignored
+Don't try to add the environment file to the branch. Write it on the client,
+and copy the generated `runs/` out of that directory into
+`results/runs/<date>/` before commiting.
+
+### Gotcha 4 — `timeout_s: 120` (the default) trips at high concurrency
+On `g6.xlarge`, a single throughput request at concurrency 32 can exceed
+120 s. Raise `timeout_s` to 300 in the environment file.
+
+### Gotcha 5 — `targeted` CRs need the explicit `CapacityReservationTarget`
+All Part 1 CRs are `InstanceMatchCriteria=targeted`. If you omit
+`--capacity-reservation-specification CapacityReservationTarget={...}`
+you'll get `InsufficientInstanceCapacity` even though the CR has slack,
+because open launches don't consume targeted reservations.
+
+### Gotcha 6 — `uv run --project benchmark` from the repo root
+The benchmark subproject lives at `benchmark/pyproject.toml`. Running from a
+different directory, or without `--project benchmark`, picks up the root
+project (which pulls in torch+CUDA and takes >1 GB extra). Always run from
+the repo root with `--project benchmark`, and set `PYTHONPATH=src` so the
+runner can import `strands_decider` for tokenizer construction.
+
+### Gotcha 7 — SSM output is truncated at 2500 bytes in `get-command-invocation`
+For bootstrap failures, the full output is in CloudWatch Logs (if you
+enabled it) or on the box under `/var/log/sd-server-bootstrap.log` and
+`/home/ubuntu/sd-server.log`. Tail those via a second SSM command.
+
+## What to adapt vs. copy verbatim
+
+Copy verbatim:
+
+* IAM role / instance profile / SG name / S3 bucket name.
+* Tag set: `Project=strands-decider-perf`, `Owner=ncclegg`.
+* Benchmark commands and smoke-then-standard ordering.
+* `environment.yaml` shape; the `name` can be anything but must be unique per
+  cell.
+
+Adapt per cell:
+
+* `INSTANCE_TYPE`, `AZ`, `CR_ID`, `REGION` — from `results/reservations.md`.
+* `SERVER_AMI` — DL Base GPU for Nvidia (`g6*`, `g6e*`), Neuron for `trn1*`,
+  AL2023 x86_64 or arm64 for CPU rows. Change the SSM parameter name.
+* `--extra cuda` and the `causal-conv1d` install — only for Nvidia GPU rows.
+  Drop both for CPU/ARM rows; use the Neuron-specific extras for `trn1`.
+* `pricing.hourly_usd` — on-demand price for the server instance in its
+  region. `g6e.xlarge` in `ap-northeast-1` is ~$2.24 (Tokyo premium), not the
+  us-east-1 number.
+* `CLIENT_INSTANCE_TYPE` — `c7i.xlarge` works in x86 regions; for an ARM-only
+  AZ pair, use `c7g.xlarge`. For Tokyo, confirm `c7i.xlarge` capacity is
+  available on-demand before you launch.
+* `results/summary.csv` row: `instance_type`, `accelerator`, and the metric
+  columns from the new `summary.json`.
+
+## One-shot form
+
+Once you've read this, you can drive the whole thing with:
+
+```sh
+./results/scripts/run_cell.sh \
+  <instance_type> <az> <cr_id> <model_id> <region>
+```
+
+The script enforces the same recipe and is the authoritative executable
+summary of this HOWTO. If you need to change the recipe, change both.

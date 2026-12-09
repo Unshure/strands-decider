@@ -1,0 +1,26 @@
+{
+  "run_id": "c6g.2xlarge_StrandsAgents-strands-decider-2B-qwen3.5-v1-2610_20261209T193227Z",
+  "timestamp_utc": "2026-12-09T20:29:25Z",
+  "model": "StrandsAgents/strands-decider-2B-qwen3.5-v1-2610",
+  "model_revision": "main",
+  "instance_type": "c6g.2xlarge",
+  "accelerator": "CPU (Graviton2 / Neoverse-N1, 8 vCPU, arm64)",
+  "backend": "strands-decider",
+  "backend_version": "0.0.0+workspace-HEAD-50711066",
+  "workload": {
+    "name": "strands-decider-standard",
+    "concurrency": 32,
+    "prompt_tokens": 256,
+    "output_tokens": 4,
+    "num_requests": 403
+  },
+  "metrics": {
+    "latency_ms_p50": 16956.65,
+    "latency_ms_p95": 67487.01,
+    "latency_ms_p99": 67487.01,
+    "throughput_rps": 0.2694,
+    "cost_usd_per_hour": 0.27,
+    "cost_usd_per_1k_requests": 0.0696
+  },
+  "notes": "Part 1 — Lambda arm64 hardware proxy. Server: c6g.2xlarge (Graviton2, 8 vCPU, 16 GiB) in us-east-1a via CR cr-07ad0d8a779aa3a6c (InstanceMatchCriteria=targeted). Client: c7g.xlarge on-demand in same AZ, intra-VPC. AMI: AL2023 arm64 (ami-0b8bfede19f8da7aa, kernel 6.18.65 aarch64) on both. Backend --device cpu with torch 2.7 CPU wheels (no cuda, no flash-linear-attention, no causal-conv1d) and --extra benchmark only. Warm-up took 551 s (first-pull of 2B weights from HF Hub + Qwen3.5 model init on CPU). 0 failures across concurrency 1/4/16/32 (403 requests total); 0 OOMs/crashes/timeouts. Throughput scales modestly with concurrency on this workload: 0.203 RPS at c=1 up to 0.269 RPS at c=32 (~33% RPS gain over 32x concurrency), with p50 latency rising linearly from 4.9 s at c=1 to 112.2 s at c=32 — single-socket Graviton2 (no AMX/SVE) is batch-bound and prefill-dominated for the 2B qwen3.5 Gated-DeltaNet model. Steady-state only; no cold-start measured."
+}

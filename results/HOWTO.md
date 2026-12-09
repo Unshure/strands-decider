@@ -522,3 +522,94 @@ the CPU variant only needs a new *server* bootstrap. The CPU server
 bootstrap lives at `s3://strands-decider-perf-bench-905418241359/scripts/server-bootstrap-cpu.sh`
 — it takes `(MODEL_ID, DTYPE)` but **ignores** the dtype argument for v1
 checkpoints (see C3). Re-upload it if you tweak the recipe.
+
+## arm64 (Graviton) addendum
+
+Written after the `c6g.2xlarge` (Graviton2 / Neoverse-N1, 8 vCPU, 16 GB) cell
+in `us-east-1a`. Complements the CPU addendum above; follow both when the
+cell is an ARM CPU.
+
+### G1. AMI
+
+The parameter from the briefing works verbatim:
+
+```sh
+aws ssm get-parameter --region us-east-1 \
+  --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64 \
+  --query 'Parameter.Value' --output text
+# → ami-0b8bfede19f8da7aa  (AL2023 arm64, kernel 6.18.65)
+```
+
+Use the **same** arm64 AMI for the client when you pick a `c7g.*` client —
+the existing `client-bootstrap.sh` is arch-agnostic (`dnf`, `python3.11`,
+`uv sync --project benchmark`) so no client-side changes are needed.
+
+### G2. pip / uv finds every wheel on PyPI — no source builds
+
+`uv sync --extra benchmark` on `c6g.2xlarge` pulls Linux aarch64 manylinux
+wheels for every dep, including `torch==2.7.x`, `torchvision==0.22.x`,
+`transformers`, `tokenizers`, `safetensors`, `pillow`, and `numpy`. No
+wheel fell through to a from-source compile. The install finished in
+<3 min.
+
+One throwaway stderr line shows up in benchmark output and is harmless on
+arm64:
+
+```
+[transformers] PyTorch was not found. Models won't be available ...
+```
+
+This is printed by `transformers` when imported without torch in the
+*client* venv (the benchmark subproject does not depend on torch). The
+server venv has torch installed and runs normally.
+
+### G3. Warm-up is slower than x86 CPU (~550 s vs ~260 s)
+
+Graviton2 is a Neoverse-N1 core — no SVE, no SVE2, no AMX. The 2B qwen3.5
+model loads from HF Hub, runs its warm-up decoder pass on CPU, and reports
+`/health=200` about **550 s** after the server process starts on a cold
+box (vs. ~260 s on `c7i.2xlarge`). Budget 600–800 s for the health poll on
+Graviton2. Later cells on Graviton3 (`c7g`, `c8g`) should be faster — the
+Neoverse-V1/V2 cores have SVE/SVE2 that PyTorch's oneDNN backend will use.
+
+### G4. Set `timeout_s: 900` — c=32 then passes cleanly
+
+The briefing's recommendation stands: at `timeout_s: 900`, concurrency 32
+on this cell **passed 0% failures** (p50 112 s, p95 132 s per request).
+The sibling CPU cell on `c7i.2xlarge` ran with `timeout_s: 600` and saw
+100% failures at c=32 (CPU addendum C6) — the extra headroom at 900 s
+clears it on the slower Graviton2 too.
+
+### G5. Throughput scales modestly with concurrency on arm64
+
+Unlike `c7i.2xlarge` (where c=4 is *slower* than c=1), `c6g.2xlarge` shows
+monotonic (small) RPS gain with concurrency:
+
+| Concurrency | RPS    | p50 ms   |
+|-------------|--------|----------|
+| 1           | 0.2026 | 4 930    |
+| 4           | 0.215  | 18 328   |
+| 16          | 0.2653 | 52 431   |
+| 32          | 0.2694 | 112 243  |
+
+The server's token-batched prefill wins a little from concurrency up to
+c=16, then flattens. For a Lambda-arm64 TPS projection, use the c=1 number
+(~0.20 RPS = ~5 s/request on 256 input tokens, 4 output tokens): a
+Lambda arm64 worker at `strands-decider serve --device cpu` would serve
+~200 requests/hour per instance.
+
+### G6. Cost per 1M decisions on Graviton2
+
+`$69.60` per 1M decisions at $0.27/hr, vs **$8.17** per 1M decisions on
+`g6.xlarge` (L4 GPU, $0.80/hr). The L4 is ~8.5× cheaper per decision at
+peak throughput; Graviton2's appeal is Lambda-arm64 steady-state parity,
+not cost-efficiency. Record this cell as the Lambda hardware proxy only.
+
+### G7. Server bootstrap script
+
+Uploaded to
+`s3://strands-decider-perf-bench-905418241359/scripts/server-bootstrap-c6g.sh`.
+Differs from the x86 CPU variant in the installed toolchain
+(`gcc-c++`, `make`, `python3.11-devel` — defensive; nothing actually
+compiles) and is otherwise identical. Takes one positional arg (model ID)
+and serves with `--device cpu`.

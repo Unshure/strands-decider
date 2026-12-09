@@ -20,7 +20,7 @@
 |-----------------|-----------------------------|----------------|------------------|-------|-------|---------------|
 | `c7i.2xlarge`   | `cr-090e71174b7ccd8e6`      | us-east-1      | us-east-1a       | 1     | $0.36 | $17.28        |
 | `c6g.2xlarge`   | `cr-07ad0d8a779aa3a6c`      | us-east-1      | us-east-1a       | 1     | $0.27 | $12.96        |
-| `trn1.2xlarge`  | `cr-07b4020fccc34c254`      | us-east-1      | us-east-1f       | 1     | $1.34 | $64.32        |
+| ~~`trn1.2xlarge`~~ | ~~`cr-07b4020fccc34c254`~~ | us-east-1   | us-east-1f       | 1     | $1.34 | **CANCELLED** 2026-12-09 — project has no `neuron` extra (`pyproject.toml`); a run on this host would fall back to the Intel Xeon CPU side, duplicating `c7i.2xlarge` numbers at higher cost. Deferred until a Neuron backend is wired into `strands-decider serve`. |
 | `g6.xlarge`     | `cr-050907d5fb684de7b`      | us-east-1      | us-east-1d       | 1     | $0.80 | $38.40        |
 | `g6e.xlarge`    | `cr-0b9115b913c94a7c1`      | ap-northeast-1 | ap-northeast-1a  | 1     | ~$2.24 (Tokyo pricing) | $107.52 |
 

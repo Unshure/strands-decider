@@ -1,0 +1,1 @@
+run_id,timestamp_utc,model,model_revision,instance_type,accelerator,backend,backend_version,workload,batch_size,concurrency,prompt_tokens,output_tokens,num_requests,latency_ms_p50,latency_ms_p95,latency_ms_p99,ttft_ms_p50,throughput_rps,throughput_tok_s,accuracy,gpu_mem_gb_peak,cost_usd_per_hour,cost_usd_per_1k_requests,notes

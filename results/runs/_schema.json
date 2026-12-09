@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "strands-decider perf run",
+  "type": "object",
+  "required": [
+    "run_id",
+    "timestamp_utc",
+    "model",
+    "model_revision",
+    "instance_type",
+    "accelerator",
+    "backend",
+    "backend_version",
+    "workload",
+    "metrics"
+  ],
+  "properties": {
+    "run_id": { "type": "string" },
+    "timestamp_utc": { "type": "string", "format": "date-time" },
+    "model": { "type": "string" },
+    "model_revision": { "type": "string" },
+    "instance_type": { "type": "string" },
+    "accelerator": { "type": "string" },
+    "backend": { "type": "string" },
+    "backend_version": { "type": "string" },
+    "workload": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string" },
+        "batch_size": { "type": "integer", "minimum": 1 },
+        "concurrency": { "type": "integer", "minimum": 1 },
+        "prompt_tokens": { "type": "integer", "minimum": 0 },
+        "output_tokens": { "type": "integer", "minimum": 0 },
+        "num_requests": { "type": "integer", "minimum": 1 },
+        "dataset": { "type": "string" }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "properties": {
+        "latency_ms_p50": { "type": "number" },
+        "latency_ms_p95": { "type": "number" },
+        "latency_ms_p99": { "type": "number" },
+        "ttft_ms_p50": { "type": "number" },
+        "ttft_ms_p95": { "type": "number" },
+        "throughput_rps": { "type": "number" },
+        "throughput_tok_s": { "type": "number" },
+        "accuracy": { "type": "number" },
+        "gpu_mem_gb_peak": { "type": "number" },
+        "cost_usd_per_hour": { "type": "number" },
+        "cost_usd_per_1k_requests": { "type": "number" }
+      }
+    },
+    "notes": { "type": "string" }
+  }
+}

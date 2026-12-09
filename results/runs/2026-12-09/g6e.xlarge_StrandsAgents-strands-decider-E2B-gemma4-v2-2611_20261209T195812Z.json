@@ -1,0 +1,26 @@
+{
+  "run_id": "g6e.xlarge_StrandsAgents-strands-decider-E2B-gemma4-v2-2611_20261209T195812Z",
+  "timestamp_utc": "2026-12-09T19:58:12Z",
+  "model": "StrandsAgents/strands-decider-E2B-gemma4-v2-2611",
+  "model_revision": "main",
+  "instance_type": "g6e.xlarge",
+  "accelerator": "L40S",
+  "backend": "strands-decider",
+  "backend_version": "0.0.0+workspace-HEAD-50711066",
+  "workload": {
+    "name": "strands-decider-standard",
+    "concurrency": 16,
+    "prompt_tokens": 256,
+    "output_tokens": 4,
+    "num_requests": 403
+  },
+  "metrics": {
+    "latency_ms_p50": 120.59,
+    "latency_ms_p95": 224.94,
+    "latency_ms_p99": 224.94,
+    "throughput_rps": 8.4538,
+    "cost_usd_per_hour": 2.699,
+    "cost_usd_per_1k_requests": 0.022171
+  },
+  "notes": "Tokyo region; L40S 48 GB; pricing ~$2.24/hr (actual verified on-demand Linux Shared via Pricing API: $2.699/hr). Second model on the same server (reused the qwen-trained instance, killed qwen server, launched gemma). Gemma loaded WITHOUT HF gating — the briefing anticipated a 401 but the StrandsAgents org publishes gemma4-v2 openly, no HF_TOKEN required. Server: g6e.xlarge in ap-northeast-1a via CR cr-0b9115b913c94a7c1. Client: c7i.xlarge on-demand in same AZ, intra-VPC. 0 failures across concurrency 1/4/16/32, no OOMs/crashes. Peak throughput 8.45 RPS (24% higher than the 2B qwen's 6.54 RPS on the same hardware), p50 single-request latency 120ms (vs qwen 157ms). E2B is a smaller/faster architecture — the L40S still saturates on batch size, but a shorter per-token path."
+}

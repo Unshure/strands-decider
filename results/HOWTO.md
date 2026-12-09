@@ -334,3 +334,110 @@ Once you've read this, you can drive the whole thing with:
 
 The script enforces the same recipe and is the authoritative executable
 summary of this HOWTO. If you need to change the recipe, change both.
+
+## Multi-region addendum
+
+Written after the Tokyo (`ap-northeast-1`) `g6e.xlarge` cell. Follow this when
+a cell's region is anything other than `us-east-1`.
+
+### A1. Create a region-local S3 bucket (one-time per region)
+
+The source tarball, bootstrap scripts, environment config, and artifact
+uploads should all live in-region to keep SSM commands fast and cheap. Name
+pattern: `strands-decider-perf-bench-<region>-<account>`.
+
+```sh
+REGION=ap-northeast-1
+BUCKET="strands-decider-perf-bench-${REGION}-905418241359"
+aws s3api create-bucket --bucket "$BUCKET" --region "$REGION" \
+  --create-bucket-configuration "LocationConstraint=$REGION"
+aws s3api put-public-access-block --bucket "$BUCKET" \
+  --public-access-block-configuration \
+    BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+aws s3api put-bucket-encryption --bucket "$BUCKET" \
+  --server-side-encryption-configuration \
+    '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+aws s3api put-bucket-tagging --bucket "$BUCKET" \
+  --tagging 'TagSet=[{Key=Project,Value=strands-decider-perf},{Key=Owner,Value=ncclegg}]'
+```
+
+Upload `code/strands-decider-HEAD.tar.gz`, and region-local copies of
+`scripts/server-bootstrap.sh` and `scripts/client-bootstrap.sh` that
+reference `$BUCKET` instead of the us-east-1 bucket name.
+
+### A2. IAM role: nothing to do
+
+`strands-decider-perf-bench-role` has the AWS-managed `AmazonS3FullAccess`
+policy attached (not a scoped inline policy), so it already permits R/W to
+any S3 bucket in any region from any instance that assumes it. If a future
+hardening pass replaces that policy with a scoped inline policy, add each
+region's bucket ARN to the `Resource` list rather than removing us-east-1.
+
+### A3. Security group: created per region
+
+SGs are regional. The script's auto-creation path works — or create it
+explicitly in the region's default VPC with the same name
+(`strands-decider-perf-bench-sg`) and the same self-ingress on TCP 8000.
+
+### A4. AMI resolution is region-local
+
+SSM public parameters resolve per region:
+
+```sh
+SERVER_AMI=$(aws ssm get-parameter --region "$REGION" \
+  --name /aws/service/deeplearning/ami/x86_64/base-oss-nvidia-driver-gpu-ubuntu-22.04/latest/ami-id \
+  --query 'Parameter.Value' --output text)
+CLIENT_AMI=$(aws ssm get-parameter --region "$REGION" \
+  --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-6.1-x86_64 \
+  --query 'Parameter.Value' --output text)
+```
+
+Tokyo `g6e.xlarge` cell resolved to:
+`SERVER_AMI=ami-0328e751477a9af88`, `CLIENT_AMI=ami-0c585fa95a64efcd4`.
+
+### A5. Pricing is region-local
+
+`g6e.xlarge` on-demand Linux in Tokyo is **$2.699/hr** per the Pricing API
+(not the ~$2.24/hr estimate in the briefing). Verify before writing
+`environment.yaml`:
+
+```sh
+aws pricing get-products --region us-east-1 --service-code AmazonEC2 \
+  --filters 'Type=TERM_MATCH,Field=instanceType,Value=<TYPE>' \
+            'Type=TERM_MATCH,Field=location,Value=<LOCATION_NAME>' \
+            'Type=TERM_MATCH,Field=operatingSystem,Value=Linux' \
+            'Type=TERM_MATCH,Field=tenancy,Value=Shared' \
+            'Type=TERM_MATCH,Field=preInstalledSw,Value=NA' \
+            'Type=TERM_MATCH,Field=capacitystatus,Value=Used'
+```
+
+The Pricing API endpoint lives in `us-east-1` regardless of the target
+region; use the `location` filter (e.g. `Asia Pacific (Tokyo)`) to pick the
+region whose price you want.
+
+### A6. Running the script against a non-us-east-1 region
+
+`run_cell.sh` hard-codes `BUCKET="strands-decider-perf-bench-${ACCOUNT}"`
+(the us-east-1 bucket) and passes it into the bootstrap SSM commands. For a
+different region, either:
+
+* Override: `AWS_ACCOUNT=<account> BUCKET=strands-decider-perf-bench-<region>-<account> ./run_cell.sh ...` — note the script does NOT currently honour `BUCKET` from the env; a small patch is wanted to make it do so.
+* Or run the steps by hand (what the Tokyo cell did) and dispatch SSM
+  commands that reference the regional bucket directly.
+
+If you patch `run_cell.sh`, also teach `server-bootstrap.sh` and
+`client-bootstrap.sh` to take the bucket name as an argument; today the
+Tokyo copies hard-code the Tokyo bucket.
+
+### A7. `benchmark/environments/<env>` naming
+
+The Tokyo cell used `name: g6e.xlarge-ap-northeast-1a`. Including the AZ in
+the env name keeps it unique across any future multi-region cells and makes
+the summary CSV self-documenting.
+
+### A8. Surprise: `strands-decider-E2B-gemma4-v2-2611` is NOT gated
+
+The briefing anticipated a HF 401 for the gemma4 E2B model. On
+2026-12-09 it downloaded and served without any `HF_TOKEN` — the
+StrandsAgents org has published the weights as public. Treat the "expect
+401" line in future briefings as stale.

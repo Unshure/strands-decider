@@ -71,6 +71,24 @@ for region in us-east-1 ap-northeast-1; do
 done
 ```
 
+## Tokyo (`ap-northeast-1`) region-local fixtures
+
+Created 2026-12-09 for the `g6e.xlarge` cell. These persist for future g6e runs
+(do not delete during normal cell cleanup):
+
+| Resource          | Name / ID                                                       | Notes |
+|-------------------|------------------------------------------------------------------|-------|
+| S3 bucket         | `strands-decider-perf-bench-ap-northeast-1-905418241359`         | Encrypted, public-access-blocked, in `ap-northeast-1` |
+| Security group    | `strands-decider-perf-bench-sg` (`sg-051edafd33d819d10`)         | Default VPC `vpc-0e6627c26572f4d64`, self-ingress on TCP 8000 |
+| IAM role/profile  | `strands-decider-perf-bench-role` / `-profile`                   | Global — reused as-is; `AmazonS3FullAccess` already covers the Tokyo bucket, no scoped-policy update needed |
+| Server AMI        | `ami-0328e751477a9af88`                                          | DL Base GPU OSS Ubuntu 22.04 (Tokyo) |
+| Client AMI        | `ami-0c585fa95a64efcd4`                                          | AL2023 x86_64 (Tokyo) |
+| Default subnet    | `subnet-0048662b123c16f22`                                       | `ap-northeast-1a` |
+| S3 bucket objects persisted | `code/strands-decider-HEAD.tar.gz`, `scripts/server-bootstrap.sh`, `scripts/client-bootstrap.sh` | Cell-specific `config/` and `artifacts/` prefixes cleaned after the run |
+
+Verified Tokyo on-demand pricing for `g6e.xlarge` via Pricing API on 2026-12-09:
+**$2.699/hr** Linux Shared — higher than the ~$2.24 estimate in the briefing.
+
 ## Clean up (release capacity, stops billing)
 
 ```bash

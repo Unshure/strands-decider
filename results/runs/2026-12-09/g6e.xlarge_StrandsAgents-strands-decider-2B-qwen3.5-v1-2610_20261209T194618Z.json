@@ -1,0 +1,26 @@
+{
+  "run_id": "g6e.xlarge_StrandsAgents-strands-decider-2B-qwen3.5-v1-2610_20261209T194618Z",
+  "timestamp_utc": "2026-12-09T19:45:51Z",
+  "model": "StrandsAgents/strands-decider-2B-qwen3.5-v1-2610",
+  "model_revision": "main",
+  "instance_type": "g6e.xlarge",
+  "accelerator": "L40S",
+  "backend": "strands-decider",
+  "backend_version": "0.0.0+workspace-HEAD-50711066",
+  "workload": {
+    "name": "strands-decider-standard",
+    "concurrency": 16,
+    "prompt_tokens": 256,
+    "output_tokens": 4,
+    "num_requests": 403
+  },
+  "metrics": {
+    "latency_ms_p50": 157.65,
+    "latency_ms_p95": 295.22,
+    "latency_ms_p99": 295.22,
+    "throughput_rps": 6.5427,
+    "cost_usd_per_hour": 2.699,
+    "cost_usd_per_1k_requests": 0.028648
+  },
+  "notes": "Tokyo region; L40S 48 GB; pricing ~$2.24/hr (actual verified on-demand Linux Shared via Pricing API: $2.699/hr). Server: g6e.xlarge in ap-northeast-1a via CR cr-0b9115b913c94a7c1 (InstanceMatchCriteria=targeted). Client: c7i.xlarge on-demand in same AZ, intra-VPC. Driver: Deep Learning Base GPU OSS Ubuntu 22.04 AMI; backend --device cuda with flash-linear-attention + causal-conv1d. 0 failures across concurrency 1/4/16/32, no OOMs/crashes. Throughput saturates at ~6.54 RPS — essentially identical to g6.xlarge (L4) at 6.84 RPS, despite L40S being far larger. The 2B model is batch-bound, not FLOPs- or memory-bound on this hardware; the extra VRAM and bandwidth of L40S buy nothing for this workload. Cost-per-decision is ~3.5x worse than L4 — g6e only makes sense for larger (gated E2B / larger) models that cannot fit on an L4."
+}

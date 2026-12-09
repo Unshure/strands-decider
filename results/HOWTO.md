@@ -441,3 +441,84 @@ The briefing anticipated a HF 401 for the gemma4 E2B model. On
 2026-12-09 it downloaded and served without any `HF_TOKEN` — the
 StrandsAgents org has published the weights as public. Treat the "expect
 401" line in future briefings as stale.
+
+## CPU addendum
+
+Written after the `c7i.2xlarge` (Sapphire Rapids, AMX, 8 vCPU, 16 GB) cell in
+`us-east-1a`. Follow this when a cell has no GPU/Neuron accelerator.
+
+### C1. Use the AL2023 AMI (default kernel), not the DL AMI
+
+Resolve with the SSM public parameter
+`/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64`
+(for x86) or the `arm64` sibling for Graviton. The DL GPU AMI is wasted
+EBS/boot overhead and the Deep Learning kernel brings a driver stack we
+would never use.
+
+### C2. `--extra cuda` and `causal-conv1d` must both be dropped
+
+The CPU path runs the Gated DeltaNet convolution through
+`strands_decider.cpu_kernels` — no Triton, no causal-conv1d compile.
+`uv sync --extra benchmark` is the full server-side install; it finishes in
+<2 min on a cold instance.
+
+### C3. v1 checkpoints reject `--dtype` on the CLI
+
+The briefing suggested `--dtype bfloat16` to halve the 2B model's RAM
+footprint. The server crashes at startup with:
+
+```
+Invalid value: --dtype is not supported for v1 model checkpoints
+```
+
+The v1 model loads in its native float16/bfloat16 (as stored in the HF
+safetensors), which for `strands-decider-2B-qwen3.5-v1-2610` sits around
+**8.7 GB resident** on `c7i.2xlarge` with the KV cache attached. That is
+fine on 16 GB RAM in the single-process server configuration tested — no
+OOM observed through concurrency 16. Launch with just:
+
+```
+strands-decider serve <MODEL> --host 0.0.0.0 --port 8000 --device cpu
+```
+
+If a future v2 checkpoint accepts `--dtype`, consider forcing bfloat16 on
+`c7i.2xlarge` / `c6g.2xlarge`-class boxes, but it is not needed today.
+
+### C4. Model load time on CPU is ~4 minutes
+
+The `/health` endpoint on the cold `c7i.2xlarge` came up ~260 s after the
+server process started. Budget 300 s for the health poll.
+
+### C5. Throughput is a flat 0.45–0.47 RPS up through concurrency 16
+
+The CPU is single-stream — concurrency 4 is actually **slower** than
+concurrency 1 (0.39 vs 0.46 RPS) because the server has no CUDA batching
+and each request only trades latency for queue depth. Plan a standard
+preset run at ~40 min of wall clock.
+
+### C6. Concurrency 32 fails 100% at the client timeout_s = 600
+
+At concurrency 32 on the 2B model, the per-request latency climbs past the
+client-side `timeout_s: 600` and all 64 requests in both repetitions are
+reported as failures. This is not a server crash — the server stays up
+and continues to serve successful requests afterwards — it is the
+closed-loop benchmark hitting the client's deadline. You have three
+options, in order of cost:
+
+1. Accept the result and commit the run. The benchmark runner tolerates
+   a per-concurrency failure-rate ceiling as long as lower concurrencies
+   are clean. `cost_per_1m_decisions_usd` and peak RPS are reported from
+   concurrency 16.
+2. Raise `timeout_s` to e.g. `1800` to let concurrency 32 complete; adds
+   ~15 min to the run.
+3. Shorten the standard preset to stop at concurrency 16 for CPU rows.
+
+The canary chose option 1.
+
+### C7. Use the standard client bootstrap verbatim
+
+`client-bootstrap.sh` already targets AL2023 (`dnf install`, `ec2-user`), so
+the CPU variant only needs a new *server* bootstrap. The CPU server
+bootstrap lives at `s3://strands-decider-perf-bench-905418241359/scripts/server-bootstrap-cpu.sh`
+— it takes `(MODEL_ID, DTYPE)` but **ignores** the dtype argument for v1
+checkpoints (see C3). Re-upload it if you tweak the recipe.

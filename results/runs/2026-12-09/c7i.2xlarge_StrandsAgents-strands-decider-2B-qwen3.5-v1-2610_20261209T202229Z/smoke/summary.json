@@ -1,0 +1,231 @@
+{
+  "closed_loop": [
+    {
+      "decisions_per_second": 1.8311,
+      "failure_rate": 0.0,
+      "failure_rate_max": 0.0,
+      "latency": {
+        "max_ms": 2189.85,
+        "mean_ms": 2184.3,
+        "min_ms": 2180.87,
+        "p50_ms": 2181.85,
+        "p95_ms": 2189.85,
+        "p99_ms": 2189.85
+      },
+      "load": 1,
+      "mode": "concurrency",
+      "ooms": 0,
+      "repetitions": [
+        {
+          "decisions": 32,
+          "decisions_per_second": 1.8311,
+          "elapsed_seconds": 17.475,
+          "errors": {},
+          "failure_rate": 0.0,
+          "failures": 0,
+          "latency": {
+            "max_ms": 2189.85,
+            "mean_ms": 2184.3,
+            "min_ms": 2180.87,
+            "p50_ms": 2181.85,
+            "p95_ms": 2189.85,
+            "p99_ms": 2189.85
+          },
+          "ooms": 0,
+          "rejections": 0,
+          "repeated_state_fraction": 0.5,
+          "requests": 8,
+          "requests_per_second": 0.4578,
+          "server_latency": {
+            "mean_ms": 2181.89,
+            "p50_ms": 2179.7,
+            "p99_ms": 2187.69
+          },
+          "shapes": {
+            "256t": {
+              "decisions": 32,
+              "decisions_per_second": 1.8311,
+              "failure_rate": 0.0,
+              "failures": 0,
+              "input_tokens": 264,
+              "p50_ms": 2181.85,
+              "p95_ms": 2189.85,
+              "p99_ms": 2189.85,
+              "questions": 4,
+              "requested_input_tokens": 256,
+              "requests": 8,
+              "successes": 8
+            }
+          },
+          "successes": 8,
+          "timeouts": 0,
+          "warmup_failures": 0,
+          "warmup_requests": 1
+        }
+      ],
+      "requests_per_second": 0.4578,
+      "server_latency": {
+        "mean_ms": 2181.89,
+        "p50_ms": 2179.7,
+        "p99_ms": 2187.69
+      }
+    }
+  ],
+  "headline": {
+    "cost_per_1m_decisions_usd": 54.612,
+    "failure_rate": 0.0,
+    "hourly_usd": 0.36,
+    "max_requests_per_second": 0.4578,
+    "method": "hourly",
+    "reference_concurrency": 1,
+    "reference_latency": {
+      "max_ms": 31290.08,
+      "mean_ms": 13839.02,
+      "min_ms": 2183.71,
+      "p50_ms": 7033.52,
+      "p95_ms": 31290.08,
+      "p99_ms": 31290.08
+    },
+    "zero_oom_or_crash": true
+  },
+  "health": {
+    "base_model": "Qwen/Qwen3.5-2B-Base",
+    "batching": null,
+    "checkpoint": "StrandsAgents/strands-decider-2B-qwen3.5-v1-2610",
+    "device": "cpu",
+    "max_length": 4096,
+    "model": "strands-decider-2B-qwen3.5-v1-2610",
+    "prefix_cache": true,
+    "status": "ok",
+    "temperature": 1.0545210242263665,
+    "vision": false
+  },
+  "latency_sweep": {
+    "decisions_per_second": 0.289,
+    "failure_rate": 0.0,
+    "failure_rate_max": 0.0,
+    "latency": {
+      "max_ms": 31290.08,
+      "mean_ms": 13839.02,
+      "min_ms": 2183.71,
+      "p50_ms": 7033.52,
+      "p95_ms": 31290.08,
+      "p99_ms": 31290.08
+    },
+    "load": 1,
+    "mode": "input-length",
+    "ooms": 0,
+    "repetitions": [
+      {
+        "decisions": 32,
+        "decisions_per_second": 0.289,
+        "elapsed_seconds": 110.713,
+        "errors": {},
+        "failure_rate": 0.0,
+        "failures": 0,
+        "latency": {
+          "max_ms": 31290.08,
+          "mean_ms": 13839.02,
+          "min_ms": 2183.71,
+          "p50_ms": 7033.52,
+          "p95_ms": 31290.08,
+          "p99_ms": 31290.08
+        },
+        "ooms": 0,
+        "rejections": 0,
+        "repeated_state_fraction": 0.5,
+        "requests": 8,
+        "requests_per_second": 0.0723,
+        "server_latency": {
+          "mean_ms": 13836.76,
+          "p50_ms": 7031.34,
+          "p99_ms": 31287.55
+        },
+        "shapes": {
+          "1024t": {
+            "decisions": 8,
+            "decisions_per_second": 0.0723,
+            "failure_rate": 0.0,
+            "failures": 0,
+            "input_tokens": 1022,
+            "p50_ms": 6987.08,
+            "p95_ms": 7033.52,
+            "p99_ms": 7033.52,
+            "questions": 4,
+            "requested_input_tokens": 1024,
+            "requests": 2,
+            "successes": 2
+          },
+          "2048t": {
+            "decisions": 8,
+            "decisions_per_second": 0.0723,
+            "failure_rate": 0.0,
+            "failures": 0,
+            "input_tokens": 2050,
+            "p50_ms": 14774.62,
+            "p95_ms": 14991.21,
+            "p99_ms": 14991.21,
+            "questions": 4,
+            "requested_input_tokens": 2048,
+            "requests": 2,
+            "successes": 2
+          },
+          "256t": {
+            "decisions": 8,
+            "decisions_per_second": 0.0723,
+            "failure_rate": 0.0,
+            "failures": 0,
+            "input_tokens": 264,
+            "p50_ms": 2183.71,
+            "p95_ms": 2187.65,
+            "p99_ms": 2187.65,
+            "questions": 4,
+            "requested_input_tokens": 256,
+            "requests": 2,
+            "successes": 2
+          },
+          "4096t": {
+            "decisions": 8,
+            "decisions_per_second": 0.0723,
+            "failure_rate": 0.0,
+            "failures": 0,
+            "input_tokens": 4094,
+            "p50_ms": 31264.31,
+            "p95_ms": 31290.08,
+            "p99_ms": 31290.08,
+            "questions": 4,
+            "requested_input_tokens": 4096,
+            "requests": 2,
+            "successes": 2
+          }
+        },
+        "successes": 8,
+        "timeouts": 0,
+        "warmup_failures": 0,
+        "warmup_requests": 4
+      }
+    ],
+    "requests_per_second": 0.0723,
+    "server_latency": {
+      "mean_ms": 13836.76,
+      "p50_ms": 7031.34,
+      "p99_ms": 31287.55
+    }
+  },
+  "lifecycle": {
+    "first_request": {
+      "input_tokens_reported": 264,
+      "latency_ms": 2253.03,
+      "questions": 4,
+      "requested_input_tokens": 256,
+      "status": 200,
+      "success": true
+    },
+    "time_to_ready_seconds": null
+  },
+  "peak": {
+    "concurrency": 1,
+    "requests_per_second": 0.4578
+  },
+  "run_id": "8eb188d0-822a-4415-a76c-5edc221a8f8d"
+}

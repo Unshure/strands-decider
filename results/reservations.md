@@ -29,7 +29,27 @@
 
 | Instance        | Status                                                                                  |
 |-----------------|-----------------------------------------------------------------------------------------|
-| `g6e.xlarge`    | **InsufficientInstanceCapacity across every AZ in `us-east-1` that offers it** (1a, 1b, 1c, 1d). Try `us-west-2` or retry `us-east-1` later. |
+| `g6e.xlarge`    | **InsufficientInstanceCapacity in every AZ of `us-east-1`, `us-west-2`, and `us-east-2`.** All four AZs attempted per region. L40S on-demand capacity is tight account-wide right now. |
+
+### Tried for `g6e.xlarge`
+
+| Region       | AZs attempted                              | Result                       |
+|--------------|--------------------------------------------|------------------------------|
+| `us-east-1`  | `1a`, `1b`, `1c`, `1d`                     | InsufficientInstanceCapacity |
+| `us-west-2`  | `2a`, `2b`, `2c`, `2d`                     | InsufficientInstanceCapacity |
+| `us-east-2`  | `2a`, `2b`, `2c`                           | InsufficientInstanceCapacity |
+
+### Next options for `g6e.xlarge`
+
+1. **Retry in a few hours** — on-demand capacity for L40S fluctuates; a retry loop
+   is often the quickest path.
+2. **Pivot to a different single-GPU "big VRAM" row** — `g5.12xlarge` (4× A10G,
+   96 GB) or stick with just `g6.xlarge` and lean on Part 2's `g6e.12xlarge` for
+   the L40S story.
+3. **Try `eu-west-1` or `ap-southeast-2`** — different capacity pools; cross-region
+   latency doesn't matter for per-host benchmarks.
+4. **Capacity Block** — guaranteed window for L40S, prepaid. Cheaper than idle
+   on-demand if the campaign window is < 24 h.
 
 ## AZ constraints that forced the spread
 

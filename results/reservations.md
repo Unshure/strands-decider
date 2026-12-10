@@ -89,6 +89,44 @@ Created 2026-12-09 for the `g6e.xlarge` cell. These persist for future g6e runs
 Verified Tokyo on-demand pricing for `g6e.xlarge` via Pricing API on 2026-12-09:
 **$2.699/hr** Linux Shared — higher than the ~$2.24 estimate in the briefing.
 
+## `g6.48xlarge` on-demand capacity search log (2026-12-10)
+
+Attempted the Part 2 v2 model sweep cell on `g6.48xlarge` (8× L4, 192 GB total
+VRAM) **without** a Capacity Reservation — launch on-demand per briefing. Every
+AZ in every region with G/VT quota headroom returned
+`InsufficientInstanceCapacity` for the on-demand `RunInstances` call.
+
+| Region          | AZs attempted                                     | Result                       |
+|-----------------|---------------------------------------------------|------------------------------|
+| `us-east-1`     | `1a`, `1b`, `1c`, `1d`, `1f` (× 3 rounds, 30 s apart) | InsufficientInstanceCapacity |
+| `us-west-2`     | `2a`, `2b`, `2c`, `2d`                            | InsufficientInstanceCapacity |
+| `ca-central-1`  | `1a`, `1b`, `1d`                                  | InsufficientInstanceCapacity |
+| `eu-central-1`  | `1a`, `1b`, `1c`                                  | InsufficientInstanceCapacity |
+| `ap-southeast-2`| `2a`, `2b`, `2c`                                  | InsufficientInstanceCapacity |
+| `ap-south-1`    | `1a`, `1b`                                        | InsufficientInstanceCapacity |
+| `us-east-2`     | (skipped — 64 vCPU G/VT quota, `g6.48xlarge` is 192 vCPU) |                   |
+| `ap-northeast-1`| (skipped — same 64 vCPU quota as above)           |                              |
+
+`g6.48xlarge` on-demand is globally sold out at the moment — even AWS's own
+hint-rotation (`"you can currently get capacity by choosing <other AZs>"`) just
+bounces between AZs, all of which actually refuse. The cell cannot run without
+a Capacity Reservation (operator opted out) or a different instance family.
+Re-run when capacity frees up, or request an on-demand CR for g6.48xlarge
+(bills for the whole window whether consumed or not).
+
+Alternatives that remain **offered** in the regions above (not probed for live
+capacity — the operator would need to approve a shape change):
+
+* `g6e.48xlarge` — 8× L40S, 384 GB VRAM. ~$15.07/hr us-east-1. Superset of
+  g6.48xlarge for TP-sharding tests.
+* `g6e.12xlarge` — 4× L40S, 192 GB VRAM (equal total VRAM as g6.48xlarge, half
+  the GPUs). ~$6.67/hr us-east-1.
+* `g6.24xlarge` — 4× L4, 96 GB VRAM, ~$6.68/hr us-east-1.
+
+None of the above was launched — they diverge from the briefing's "single
+g6.48xlarge, 8-way L4 TP" measurement goal and the operator did not authorise
+a substitution.
+
 ## Clean up (release capacity, stops billing)
 
 ```bash

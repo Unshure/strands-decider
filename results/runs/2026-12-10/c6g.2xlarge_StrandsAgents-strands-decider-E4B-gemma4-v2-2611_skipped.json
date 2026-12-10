@@ -1,0 +1,28 @@
+{
+  "run_id": "c6g.2xlarge_StrandsAgents-strands-decider-E4B-gemma4-v2-2611_skipped",
+  "timestamp_utc": "2026-12-10T20:05:00Z",
+  "model": "StrandsAgents/strands-decider-E4B-gemma4-v2-2611",
+  "model_revision": "main",
+  "instance_type": "c6g.2xlarge",
+  "accelerator": "CPU (Graviton2 / Neoverse-N1, 8 vCPU, arm64)",
+  "backend": "strands-decider",
+  "backend_version": "0.0.0+workspace-HEAD-5803fd04",
+  "workload": {
+    "name": "not-run",
+    "concurrency": null,
+    "prompt_tokens": 256,
+    "output_tokens": 4,
+    "num_requests": 0
+  },
+  "metrics": {
+    "latency_ms_p50": null,
+    "latency_ms_p95": null,
+    "latency_ms_p99": null,
+    "throughput_rps": null,
+    "cost_usd_per_hour": 0.27,
+    "cost_usd_per_1k_requests": null
+  },
+  "status": "SKIPPED",
+  "failure_mode": "architecture-isa-mismatch (inferred from sibling E2B result)",
+  "notes": "Skipped after the sibling E2B-gemma4-v2 cell on the same c6g.2xlarge host produced 100% client-side failures under --dtype bfloat16 and a 2 h load-time ETA under --dtype float32. E4B is the same gemma4 architecture at ~2x the parameter count — the same Graviton2 oneDNN bf16 fallback applies and inference would be strictly slower (roughly 2x per request at the same shape). E4B also mandates --dtype bfloat16 to fit 16 GB RAM (float32 would spill to swap before completing load). Running E4B here would have consumed the remaining budget without producing a valid artifact. Deferred to Graviton3 (c7g) or Graviton4 (c8g) when a CR becomes available; those cores have SVE/SVE2 and give oneDNN native bf16 kernels."
+}

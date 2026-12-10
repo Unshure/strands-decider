@@ -613,3 +613,74 @@ Differs from the x86 CPU variant in the installed toolchain
 (`gcc-c++`, `make`, `python3.11-devel` — defensive; nothing actually
 compiles) and is otherwise identical. Takes one positional arg (model ID)
 and serves with `--device cpu`.
+
+## arm64 + v2 (Graviton2 × gemma4 bf16) addendum
+
+Written after the follow-up `c6g.2xlarge` cells for the two v2 gemma4
+models on 2026-12-10. **Do not re-run v2 gemma4 on Graviton2.** This
+cell is architecturally unsound and the two artifacts under
+`results/runs/2026-12-10/c6g.2xlarge_*gemma4*` are FAIL/SKIP records,
+not successful runs.
+
+### V1. The ISA mismatch — Graviton2 has no bf16
+
+Graviton2 is a Neoverse-N1 core. It supports fp16 (ARMv8.2-A) but
+**not** bfloat16 (that lives in ARMv8.6's `BF16` extension, first
+available on Neoverse-V1 / Graviton3). PyTorch 2.7's oneDNN matmul
+checks for the ISA extension on every call and, on Graviton2, emits:
+
+```
+UserWarning: mkldnn_matmul failed, switching to BLAS gemm:
+mkldnn_matmul bf16 path needs a cpu with bf16 support
+```
+
+and falls back to a scalar BLAS path that casts bf16→fp32 per matmul.
+Measured inference under that fallback on `strands-decider-E2B-gemma4-v2`:
+
+| State chars → input tokens | c=1 latency |
+|---------------------------|-------------|
+| 0 → 101                   | 13.1 s      |
+| 500 → ~250                | 27.2 s      |
+| 2000 → ~700               | 73.2 s      |
+| 8000 → ~2700              | 314.0 s     |
+
+(For reference, `strands-decider-2B-qwen3.5-v1` on the same CPU/instance
+gets 4.9 s at 256 tokens.)
+
+### V2. The gemma4 checkpoints only ship in bf16
+
+`strands-decider-E2B-gemma4-v2-2611` has 1199 tensors stored in
+bfloat16 (one `model.safetensors.index.json` pointing to 13 files). Two
+paths at startup:
+
+* `--dtype float32` (default). The loader casts every one of 1199
+  tensors on the fly at ~6 s/tensor on Graviton2. ETA 2 h to load the
+  model — not viable.
+* `--dtype bfloat16`. Load completes in <1 s (`Loading weights:
+  1596 it/s`) but every `nn.Linear` triggers the oneDNN BLAS fallback
+  above.
+
+`--dtype float16` is rejected by the CLI (`Invalid value: --dtype is
+one of float32, bfloat16, not 'float16'`), so there is no fp16 escape.
+
+### V3. Budget outcome
+
+Smoke calibration completed 15 server-side 200-OK responses in
+~46 min of wall clock, but the subsequent serial-latency and
+concurrency-1 sweeps saw 100% client failures (`closed-loop sweep
+produced no successful requests`). A full standard preset on Graviton2
+would need an estimated 3-4 h per model and would still under-report
+throughput because every measurement would be gated by BLAS fallback
+rather than the ISA the model is tuned for. E4B (same arch, 2x the
+parameters) is strictly worse.
+
+### V4. Recommendation
+
+* For the v2 gemma4 family on Lambda arm64 steady-state parity, run on
+  **Graviton3 (`c7g.*`)** or Graviton4 (`c8g.*`). Both cores have the
+  BF16 ISA extension and will take oneDNN's native bf16 kernel.
+* Keep the existing `c6g.2xlarge` row for v1 qwen3.5 — qwen3.5's native
+  storage dtype is fp32 (or at least loads to fp32 cleanly), so the
+  ISA mismatch does not bite.
+* If a future v3 ever ships a float16 checkpoint variant, revisit —
+  Graviton2 has fp16 FMA.

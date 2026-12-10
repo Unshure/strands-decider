@@ -1,0 +1,28 @@
+{
+  "run_id": "c6g.2xlarge_StrandsAgents-strands-decider-E2B-gemma4-v2-2611_20261210T200000Z",
+  "timestamp_utc": "2026-12-10T20:00:00Z",
+  "model": "StrandsAgents/strands-decider-E2B-gemma4-v2-2611",
+  "model_revision": "main",
+  "instance_type": "c6g.2xlarge",
+  "accelerator": "CPU (Graviton2 / Neoverse-N1, 8 vCPU, arm64)",
+  "backend": "strands-decider",
+  "backend_version": "0.0.0+workspace-HEAD-5803fd04",
+  "workload": {
+    "name": "strands-decider-smoke",
+    "concurrency": 1,
+    "prompt_tokens": 256,
+    "output_tokens": 4,
+    "num_requests": 0
+  },
+  "metrics": {
+    "latency_ms_p50": null,
+    "latency_ms_p95": null,
+    "latency_ms_p99": null,
+    "throughput_rps": 0.0,
+    "cost_usd_per_hour": 0.27,
+    "cost_usd_per_1k_requests": null
+  },
+  "status": "FAIL",
+  "failure_mode": "infeasible-under-budget",
+  "notes": "Part 1 — Lambda arm64 hardware proxy. Server: c6g.2xlarge (Graviton2, 8 vCPU, 16 GiB) in us-east-1a via CR cr-07ad0d8a779aa3a6c. Client: c7g.xlarge in same AZ. AMI: AL2023 arm64. gemma4 v2 checkpoints ship in bf16 and reject other storage dtypes at load time: (1) with --dtype float32 (default) the weight loader casts every one of the 1199 tensors on the fly at ~6s/tensor on Graviton2 — ETA 2 h to load the model; (2) with --dtype bfloat16 the model loads in <1 s but every Linear emits `UserWarning: mkldnn_matmul failed, switching to BLAS gemm: mkldnn_matmul bf16 path needs a cpu with bf16 support` and oneDNN falls back to a slow fp32 BLAS path through bf16↔fp32 casts. --dtype float16 is rejected by the CLI (only float32 and bfloat16 are accepted). Measured steady-state c=1 latencies under bf16/BLAS fallback: 101 tokens → 13 s, ~250 tokens → 27 s, ~700 tokens → 73 s, ~2700 tokens → 314 s. Smoke completed calibration (15 server-side 200 OK) in ~46 min but the subsequent serial-latency and concurrency-1 sweeps returned 100% failures — reported `closed-loop sweep produced no successful requests` from the client (likely closed-loop deadline on repeated 4096-token shapes). Standard preset would require ~3 h minimum per model; infeasible in the 2.5 h budget. This is an architecture-ISA mismatch, not a bug in the benchmark or the server. Lambda arm64 steady-state parity cannot be measured on gemma4-v2 with the current Graviton2 pool; re-run on Graviton3 (c7g) which has SVE/SVE2 and oneDNN bf16 intrinsics."
+}

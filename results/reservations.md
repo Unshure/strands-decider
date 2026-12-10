@@ -127,6 +127,36 @@ None of the above was launched — they diverge from the briefing's "single
 g6.48xlarge, 8-way L4 TP" measurement goal and the operator did not authorise
 a substitution.
 
+## `g6e.48xlarge` on-demand capacity search log (2026-12-10, follow-up)
+
+Operator pivoted the Part 2 cell to `g6e.48xlarge` (8× L40S, 384 GB total
+VRAM, ~$15.07/hr) after `g6.48xlarge` was globally sold out. Probed every
+region where `g6e.48xlarge` is offered **and** the account has G/VT quota
+headroom (768 vCPU, enough for 192 vCPU); every AZ refused.
+
+| Region        | AZs probed                                 | Result                       |
+|---------------|--------------------------------------------|------------------------------|
+| `us-east-1`   | `1a`, `1b`, `1c`, `1d`                     | InsufficientInstanceCapacity |
+| `us-west-2`   | `2a`, `2b`, `2c`, `2d`                     | InsufficientInstanceCapacity |
+| `eu-central-1`| `1a`, `1b`, `1c`                           | InsufficientInstanceCapacity |
+| `ap-south-1`  | `1a`, `1b`                                 | InsufficientInstanceCapacity |
+| `us-east-2`, `ap-northeast-1` | — | G/VT quota (64 vCPU) < 192 needed            |
+| `ap-southeast-2`, `ca-central-1`, `eu-west-1`, `sa-east-1` | — | `g6e.48xlarge` **not offered**  |
+
+L40S × 8 is as sold-out as L4 × 8 right now. Both `g6.48xlarge` and
+`g6e.48xlarge` on-demand are unavailable account-wide. Options for a future
+attempt:
+
+1. Reserve a `g6e.48xlarge` Capacity Reservation and wait. Reservation
+   requests may still fail with `InsufficientInstanceCapacity`, but once
+   held the cell can run without re-probing.
+2. Fall back to 4× L40S (`g6e.12xlarge`, ~$6.67/hr, 192 GB total VRAM —
+   same aggregate VRAM as the original g6.48xlarge plan). The 31B gemma4
+   model at bf16 is ~62 GB of weights and would still fit comfortably with
+   4-way TP; the test measures "shards cross GPU boundaries" the same way
+   8-way does, with a different concurrency ceiling.
+3. Retry daily — GPU on-demand capacity can free up on any weekday.
+
 ## Clean up (release capacity, stops billing)
 
 ```bash

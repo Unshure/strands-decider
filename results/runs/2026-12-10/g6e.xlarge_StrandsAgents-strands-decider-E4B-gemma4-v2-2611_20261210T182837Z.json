@@ -1,0 +1,26 @@
+{
+  "run_id": "g6e.xlarge_StrandsAgents-strands-decider-E4B-gemma4-v2-2611_20261210T182837Z",
+  "timestamp_utc": "2026-12-10T18:28:37Z",
+  "model": "StrandsAgents/strands-decider-E4B-gemma4-v2-2611",
+  "model_revision": "main",
+  "instance_type": "g6e.xlarge",
+  "accelerator": "L40S",
+  "backend": "strands-decider",
+  "backend_version": "0.0.0+workspace-HEAD-1581b104",
+  "workload": {
+    "name": "strands-decider-standard",
+    "concurrency": 4,
+    "prompt_tokens": 256,
+    "output_tokens": 4,
+    "num_requests": 403
+  },
+  "metrics": {
+    "latency_ms_p50": 142.6,
+    "latency_ms_p95": 341.88,
+    "latency_ms_p99": 341.88,
+    "throughput_rps": 7.1823,
+    "cost_usd_per_hour": 2.699,
+    "cost_usd_per_1k_requests": 0.026096
+  },
+  "notes": "Tokyo region; L40S 48 GB; pricing verified $2.699/hr. Server: g6e.xlarge in ap-northeast-1a via CR cr-0b9115b913c94a7c1 (InstanceMatchCriteria=targeted). Client: c7i.xlarge on-demand in same AZ, intra-VPC. 0 failures across concurrency 1/4/16/32, no OOMs/crashes. Peak throughput 7.18 RPS at concurrency 4 — all concurrency levels (1/4/16/32) land within 1% of each other (7.13-7.18 RPS), so the server saturates at concurrency 1 and higher concurrency only trades latency. 4B model sits between the 2B qwen (6.54 RPS) and E2B gemma (8.45 RPS) on the same L40S, as expected — bigger weights, smaller compute benefit from the bigger GPU. Model loaded without HF gating."
+}

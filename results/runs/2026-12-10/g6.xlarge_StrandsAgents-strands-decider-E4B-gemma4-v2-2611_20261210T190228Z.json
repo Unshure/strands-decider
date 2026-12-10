@@ -1,0 +1,26 @@
+{
+  "run_id": "g6.xlarge_StrandsAgents-strands-decider-E4B-gemma4-v2-2611_20261210T190228Z",
+  "timestamp_utc": "2026-12-10T19:03:33Z",
+  "model": "StrandsAgents/strands-decider-E4B-gemma4-v2-2611",
+  "model_revision": "main",
+  "instance_type": "g6.xlarge",
+  "accelerator": "L4",
+  "backend": "strands-decider",
+  "backend_version": "0.0.0+workspace-HEAD",
+  "workload": {
+    "name": "strands-decider-standard",
+    "concurrency": 4,
+    "prompt_tokens": 256,
+    "output_tokens": 4,
+    "num_requests": 403
+  },
+  "metrics": {
+    "latency_ms_p50": 280.72,
+    "latency_ms_p95": 1216.13,
+    "latency_ms_p99": 1216.13,
+    "throughput_rps": 6.7426,
+    "cost_usd_per_hour": 0.8048,
+    "cost_usd_per_1k_requests": 0.008289
+  },
+  "notes": "Part 1 v2 follow-up. Server: g6.xlarge in us-east-1d via CR cr-050907d5fb684de7b. Client: c7i.xlarge on-demand in same AZ. Server started under a transient systemd-run unit so it survives the SSM invocation that starts it. Backend self-reports transformers/cuda:0/bfloat16 with max_concurrency=1 (no micro-batching); throughput is driver-level request concurrency and plateaus quickly. 0% failures, no OOMs/crashes across concurrency 1/4/16/32."
+}

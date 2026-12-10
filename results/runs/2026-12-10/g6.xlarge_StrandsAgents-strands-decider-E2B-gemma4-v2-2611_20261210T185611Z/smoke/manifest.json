@@ -1,0 +1,125 @@
+{
+  "baseline_run_id": null,
+  "client": {
+    "architecture": "x86_64",
+    "cpu_count": 4,
+    "hostname": "ip-172-31-17-6.ec2.internal",
+    "platform": "Linux-6.1.193-244.420.amzn2023.x86_64-x86_64-with-glibc2.34",
+    "python": "3.11.18"
+  },
+  "code": {
+    "branch": null,
+    "dirty": null,
+    "revision": null
+  },
+  "duration_seconds": 9.145,
+  "ended_at": "2026-12-10T18:54:28.428303+00:00",
+  "environment": {
+    "configuration": {
+      "endpoint": "http://172.31.28.160:8000",
+      "lifecycle": {
+        "type": "external"
+      },
+      "models": [
+        "StrandsAgents/strands-decider-E2B-gemma4-v2-2611"
+      ],
+      "name": "g6.xlarge-us-east-1d",
+      "pricing": {
+        "hourly_usd": 0.8048
+      },
+      "timeout_s": 300
+    },
+    "fingerprint": "615c682af70d3d61f7f0369c2618b073fce559861bb704da60696ce597ad1695",
+    "name": "g6.xlarge-us-east-1d",
+    "path": "/home/ec2-user/strands-decider/benchmark/environments/g6.xlarge-us-east-1d/environment.yaml"
+  },
+  "measurement": {
+    "concurrency_levels": [
+      1
+    ],
+    "failure_rate_limit": 0.01,
+    "latency_input_tokens": [
+      256,
+      1024,
+      2048,
+      4096
+    ],
+    "preset": "smoke",
+    "reference_concurrency": 1,
+    "repetitions": 1,
+    "requests_per_point": 8,
+    "throughput_input_tokens": 256,
+    "throughput_requests_per_concurrency": {
+      "1": 8
+    },
+    "traffic": [
+      "closed-loop"
+    ],
+    "warmup": "each latency input length once; one request per concurrent client before each throughput repetition"
+  },
+  "model": {
+    "health": {
+      "backend": "transformers",
+      "base_model": "google/gemma-4-E2B-it",
+      "base_revision": "3e22461f65e89153144f8adb70e3b8c2cc9845a7",
+      "checkpoint": "StrandsAgents/strands-decider-E2B-gemma4-v2-2611",
+      "device": "cuda:0",
+      "dtype": "bfloat16",
+      "images": true,
+      "interface": "strands-decider",
+      "max_concurrency": 1,
+      "max_length": 32768,
+      "model": "strands-decider-E2B-gemma4-v2-2611",
+      "queue_timeout": 60.0,
+      "reuse_state": true,
+      "status": "ok",
+      "temperature": 1.5456
+    },
+    "id": "StrandsAgents/strands-decider-E2B-gemma4-v2-2611",
+    "tokenizer": "StrandsAgents/strands-decider-E2B-gemma4-v2-2611"
+  },
+  "run_id": "c6a1822d-17ae-4fa3-8a66-922e8bcbf46b",
+  "started_at": "2026-12-10T18:54:19.282837+00:00",
+  "workload": {
+    "input_length_targets": [
+      256,
+      1024,
+      2048,
+      4096
+    ],
+    "latency_shape_weight": 0.25,
+    "options_per_question": 4,
+    "question_type": "choice",
+    "questions_per_request": 4,
+    "reported_token_ranges": {
+      "256": {
+        "maximum": 308,
+        "minimum": 308
+      },
+      "1024": {
+        "maximum": 1024,
+        "minimum": 1024
+      },
+      "2048": {
+        "maximum": 2047,
+        "minimum": 2047
+      },
+      "4096": {
+        "maximum": 4095,
+        "minimum": 4095
+      }
+    },
+    "seed": 0,
+    "state_characters": {
+      "256": 0,
+      "1024": 4216,
+      "2048": 10245,
+      "4096": 22316
+    },
+    "state_reuse": {
+      "repeated": 0.5,
+      "unique": 0.5
+    },
+    "throughput_input_tokens": 256
+  }
+}

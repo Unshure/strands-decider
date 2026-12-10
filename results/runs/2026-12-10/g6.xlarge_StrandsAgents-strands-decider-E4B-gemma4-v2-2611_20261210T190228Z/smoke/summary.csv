@@ -1,0 +1,6 @@
+mode,load,repetition,requested_input_tokens,input_tokens,questions,requests,successes,failures,failure_rate,requests_per_second,p50_ms,p95_ms,p99_ms,repeated_state_fraction
+input-length,1,1,1024,1024,4,2,2,0,0.0,1.8793,272.87,276.88,276.88,0.5
+input-length,1,1,2048,2046,4,2,2,0,0.0,1.8793,490.82,493.94,493.94,0.5
+input-length,1,1,256,308,4,2,2,0,0.0,1.8793,148.85,148.98,148.98,0.5
+input-length,1,1,4096,4094,4,2,2,0,0.0,1.8793,1211.9,1211.94,1211.94,0.5
+concurrency,1,1,256,308,4,8,8,0,0.0,6.6923,149.11,150.32,150.32,0.5

@@ -4,8 +4,9 @@ Usage (from repo root):
     uv run --project benchmark python results/scripts/plot_comparison.py
 
 Outputs to results/graphs/:
-    - comparison.png              (combined 3-panel: RPS + p50 + $/1k)
-    - peak_rps_by_model.png       (individual metric)
+    - comparison.png              (combined 3-panel: all models, all instances)
+    - comparison-<model>.png      (per-model 3-panel: one bar per instance)
+    - peak_rps_by_model.png       (individual metric, all models)
     - latency_p50_by_model.png
     - cost_per_1k_by_model.png
 
@@ -159,10 +160,71 @@ def plot_combined(rows: list[dict]) -> None:
     print(f"[ok] {out_path.relative_to(REPO)}")
 
 
+def plot_per_model(rows: list[dict]) -> None:
+    """One image per model: 3 panels (RPS, p50, $/1k) with instances on x-axis."""
+    all_models: set[str] = set()
+    for r in rows:
+        if r.get("model"):
+            all_models.add(short_model(r["model"]))
+
+    for model in sorted(all_models):
+        model_rows = [r for r in rows if short_model(r.get("model", "")) == model]
+        values_by_metric: dict[str, dict[str, float]] = {}
+        for metric, _, _ in METRICS:
+            v: dict[str, float] = {}
+            for r in model_rows:
+                if not r.get(metric):
+                    continue
+                try:
+                    v[r["instance_type"]] = float(r[metric])
+                except ValueError:
+                    continue
+            values_by_metric[metric] = v
+
+        fig, axes = plt.subplots(1, 3, figsize=(14, 4.5))
+        for ax, (metric, title, _) in zip(axes, METRICS, strict=True):
+            vals = values_by_metric[metric]
+            xs = np.arange(len(INSTANCE_ORDER))
+            for i, inst in enumerate(INSTANCE_ORDER):
+                v = vals.get(inst, 0.0)
+                if v > 0:
+                    ax.bar(i, v, 0.7, color=INSTANCE_COLOR[inst])
+                    ax.text(i, v, f"{v:.3g}", ha="center", va="bottom", fontsize=8)
+                else:
+                    ax.bar(i, 0, 0.7, color=INSTANCE_COLOR[inst])
+                    ax.text(
+                        i,
+                        0,
+                        "pending",
+                        ha="center",
+                        va="bottom",
+                        fontsize=7,
+                        color="#888",
+                        style="italic",
+                    )
+            ax.set_xticks(xs)
+            ax.set_xticklabels(INSTANCE_ORDER, rotation=20, fontsize=8, ha="right")
+            ax.set_title(title, fontsize=10)
+            if metric in {"latency_ms_p50", "cost_usd_per_1k_requests"} and any(
+                v > 0 for v in vals.values()
+            ):
+                ax.set_yscale("log")
+            ax.grid(axis="y", alpha=0.3)
+            ax.set_axisbelow(True)
+
+        fig.suptitle(f"strands-decider — {model}", fontsize=12)
+        fig.tight_layout()
+        out_path = OUT / f"comparison-{model}.png"
+        fig.savefig(out_path, dpi=150, bbox_inches="tight")
+        plt.close(fig)
+        print(f"[ok] {out_path.relative_to(REPO)}")
+
+
 def main() -> None:
     rows = load_rows()
     print(f"Rows in summary.csv: {len(rows)}")
     plot_combined(rows)
+    plot_per_model(rows)
     for m, t, o in METRICS:
         plot_single(rows, m, t, o)
 

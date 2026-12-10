@@ -4,7 +4,8 @@ Usage (from repo root):
     uv run --project benchmark python results/scripts/plot_comparison.py
 
 Outputs to results/graphs/:
-    - peak_rps_by_model.png
+    - comparison.png              (combined 3-panel: RPS + p50 + $/1k)
+    - peak_rps_by_model.png       (individual metric)
     - latency_p50_by_model.png
     - cost_per_1k_by_model.png
 
@@ -34,11 +35,11 @@ INSTANCE_COLOR = {
 }
 
 METRICS = [
-    ("throughput_rps", "Peak throughput (req/s) — higher is better", "peak_rps_by_model.png"),
-    ("latency_ms_p50", "p50 latency (ms) — lower is better", "latency_p50_by_model.png"),
+    ("throughput_rps", "Peak throughput (req/s)\nhigher is better", "peak_rps_by_model.png"),
+    ("latency_ms_p50", "p50 latency (ms)\nlower is better", "latency_p50_by_model.png"),
     (
         "cost_usd_per_1k_requests",
-        "Cost per 1,000 decisions ($) — lower is better",
+        "Cost per 1,000 decisions ($)\nlower is better",
         "cost_per_1k_by_model.png",
     ),
 ]
@@ -53,8 +54,7 @@ def load_rows() -> list[dict]:
         return list(csv.DictReader(f))
 
 
-def plot(rows: list[dict], metric: str, title: str, out: str) -> None:
-    # group: model -> instance -> value
+def group(rows: list[dict], metric: str) -> dict[str, dict[str, float]]:
     by_model: dict[str, dict[str, float]] = defaultdict(dict)
     for r in rows:
         if not r.get(metric):
@@ -63,8 +63,13 @@ def plot(rows: list[dict], metric: str, title: str, out: str) -> None:
             by_model[short_model(r["model"])][r["instance_type"]] = float(r[metric])
         except ValueError:
             continue
+    return by_model
+
+
+def draw_panel(ax, by_model: dict[str, dict[str, float]], title: str, log: bool = False) -> None:
     if not by_model:
-        print(f"[skip] no data for {metric}")
+        ax.text(0.5, 0.5, "no data", ha="center", va="center", transform=ax.transAxes, color="#888")
+        ax.set_title(title, fontsize=11)
         return
 
     models = sorted(by_model.keys())
@@ -73,7 +78,6 @@ def plot(rows: list[dict], metric: str, title: str, out: str) -> None:
     x = np.arange(n_models)
     bar_w = 0.8 / n_inst
 
-    fig, ax = plt.subplots(figsize=(max(6, 1.6 * n_models + 3), 4.5))
     for i, inst in enumerate(INSTANCE_ORDER):
         offset = (i - (n_inst - 1) / 2) * bar_w
         labeled = False
@@ -82,7 +86,7 @@ def plot(rows: list[dict], metric: str, title: str, out: str) -> None:
             if v > 0:
                 ax.bar(xi, v, bar_w, color=INSTANCE_COLOR[inst], label=None if labeled else inst)
                 labeled = True
-                ax.text(xi, v, f"{v:.3g}", ha="center", va="bottom", fontsize=8)
+                ax.text(xi, v, f"{v:.3g}", ha="center", va="bottom", fontsize=7)
             else:
                 ax.text(
                     xi,
@@ -90,20 +94,66 @@ def plot(rows: list[dict], metric: str, title: str, out: str) -> None:
                     "pending",
                     ha="center",
                     va="bottom",
-                    fontsize=7,
+                    fontsize=6,
                     color="#888",
                     style="italic",
                 )
 
     ax.set_xticks(x)
-    ax.set_xticklabels(models, rotation=0, fontsize=9)
-    ax.set_title(title, fontsize=11)
-    ax.set_ylabel(title.split("—")[0].strip())
-    ax.legend(loc="best", fontsize=8, title="Instance")
+    ax.set_xticklabels(models, rotation=0, fontsize=8)
+    ax.set_title(title, fontsize=10)
+    if log:
+        ax.set_yscale("log")
     ax.grid(axis="y", alpha=0.3)
     ax.set_axisbelow(True)
+
+
+def plot_single(rows: list[dict], metric: str, title: str, out: str) -> None:
+    by_model = group(rows, metric)
+    if not by_model:
+        print(f"[skip] no data for {metric}")
+        return
+    n_models = len(by_model)
+    fig, ax = plt.subplots(figsize=(max(6, 1.6 * n_models + 3), 4.5))
+    draw_panel(ax, by_model, title)
+    ax.set_ylabel(title.split("\n")[0])
+    ax.legend(loc="best", fontsize=8, title="Instance")
     fig.tight_layout()
     out_path = OUT / out
+    fig.savefig(out_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    print(f"[ok] {out_path.relative_to(REPO)}")
+
+
+def plot_combined(rows: list[dict]) -> None:
+    groups = [(group(rows, m), m, t) for m, t, _ in METRICS]
+    n_models = max((len(g) for g, _, _ in groups), default=1)
+    fig, axes = plt.subplots(1, 3, figsize=(max(14, 3.2 * n_models + 6), 5))
+    for ax, (by_model, metric, title) in zip(axes, groups, strict=True):
+        # Latency and cost benefit most from log scale when CPU rows dwarf GPU
+        log = metric in {"latency_ms_p50", "cost_usd_per_1k_requests"}
+        draw_panel(ax, by_model, title, log=log)
+    # Shared legend from the first axes that has entries
+    handles, labels = [], []
+    for ax in axes:
+        h, lbl = ax.get_legend_handles_labels()
+        if h:
+            handles, labels = h, lbl
+            break
+    if handles:
+        fig.legend(
+            handles,
+            labels,
+            loc="upper center",
+            bbox_to_anchor=(0.5, 1.02),
+            ncol=len(labels),
+            fontsize=9,
+            title="Instance",
+            frameon=False,
+        )
+    fig.suptitle("strands-decider — per-model comparison across instances", fontsize=12, y=1.07)
+    fig.tight_layout()
+    out_path = OUT / "comparison.png"
     fig.savefig(out_path, dpi=150, bbox_inches="tight")
     plt.close(fig)
     print(f"[ok] {out_path.relative_to(REPO)}")
@@ -112,8 +162,9 @@ def plot(rows: list[dict], metric: str, title: str, out: str) -> None:
 def main() -> None:
     rows = load_rows()
     print(f"Rows in summary.csv: {len(rows)}")
+    plot_combined(rows)
     for m, t, o in METRICS:
-        plot(rows, m, t, o)
+        plot_single(rows, m, t, o)
 
 
 if __name__ == "__main__":

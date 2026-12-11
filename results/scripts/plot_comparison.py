@@ -248,6 +248,58 @@ def plot_per_model(rows: list[dict]) -> None:
         print(f"[ok] {out_path.relative_to(REPO)}")
 
 
+def plot_instance_scaling(rows: list[dict], instance_type: str) -> None:
+    """3-panel chart for ONE instance type across all its models, size-ordered."""
+    inst_rows = [r for r in rows if r.get("instance_type") == instance_type]
+    if not inst_rows:
+        print(f"[skip] no rows for {instance_type}")
+        return
+    models_present: dict[str, dict[str, float]] = {}
+    for r in inst_rows:
+        label = short_model(r.get("model", ""))
+        if not label:
+            continue
+        models_present.setdefault(label, {})
+        for metric, _, _ in METRICS:
+            try:
+                models_present[label][metric] = float(r[metric])
+            except (TypeError, ValueError):
+                pass
+    models = sorted_models(models_present.keys())
+
+    fig, axes = plt.subplots(1, 3, figsize=(14, 4.5))
+    xs = np.arange(len(models))
+    color = INSTANCE_COLOR.get(instance_type, "#4C72B0")
+    for ax, (metric, title, _) in zip(axes, METRICS, strict=True):
+        for i, m in enumerate(models):
+            v = models_present[m].get(metric, 0.0)
+            if v > 0:
+                ax.bar(i, v, 0.7, color=color)
+                ax.text(i, v, f"{v:.3g}", ha="center", va="bottom", fontsize=8)
+            else:
+                ax.bar(i, 0, 0.7, color=color)
+                ax.text(
+                    i, 0, "n/a", ha="center", va="bottom", fontsize=7, color="#888", style="italic"
+                )
+        ax.set_xticks(xs)
+        ax.set_xticklabels(models, rotation=0, fontsize=9)
+        ax.set_title(title, fontsize=10)
+        if metric in {"latency_ms_p50", "cost_usd_per_1k_requests"} and any(
+            models_present[m].get(metric, 0) > 0 for m in models
+        ):
+            ax.set_yscale("log")
+        ax.grid(axis="y", alpha=0.3)
+        ax.set_axisbelow(True)
+
+    fig.suptitle(f"strands-decider v2 on {instance_type} — scaling across model sizes", fontsize=12)
+    fig.tight_layout()
+    slug = instance_type.replace(".", "_")
+    out_path = OUT / f"scaling-{slug}.png"
+    fig.savefig(out_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    print(f"[ok] {out_path.relative_to(REPO)}")
+
+
 def main() -> None:
     rows = load_rows()
     print(f"Rows in summary.csv: {len(rows)}")
@@ -255,6 +307,10 @@ def main() -> None:
     plot_per_model(rows)
     for m, t, o in METRICS:
         plot_single(rows, m, t, o)
+    # Per-instance scaling plots — one image per instance
+    all_instances = {r.get("instance_type") for r in rows if r.get("instance_type")}
+    for inst in sorted(all_instances):
+        plot_instance_scaling(rows, inst)
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ Re-run whenever summary.csv gains new rows.
 from __future__ import annotations
 
 import csv
+import json
 import pathlib
 import re
 from collections import defaultdict
@@ -40,7 +41,11 @@ INSTANCE_COLOR = {
 
 METRICS = [
     ("throughput_rps", "Peak throughput (req/s)\nhigher is better", "peak_rps_by_model.png"),
-    ("latency_ms_p50", "p50 latency (ms)\nlower is better", "latency_p50_by_model.png"),
+    (
+        "latency_ms_p50",
+        "p50 latency at concurrency 1 (ms)\nlower is better",
+        "latency_p50_by_model.png",
+    ),
     (
         "cost_usd_per_1k_requests",
         "Cost per 1,000 decisions ($)\nlower is better",
@@ -104,9 +109,35 @@ def sorted_models(models) -> list[str]:
     return sorted(models, key=_sort_key)
 
 
+def _c1_latency_from_run(run_id: str) -> float | None:
+    """Find and return the serial-latency-sweep c=1 p50 for a run by run_id."""
+    # Artifact dir shares the run_id name under results/runs/<date>/<run_id>/summary.json
+    for p in (REPO / "results" / "runs").rglob("summary.json"):
+        if p.parent.name != run_id:
+            continue
+        try:
+            data = json.loads(p.read_text())
+        except Exception:
+            return None
+        hl = data.get("headline") or {}
+        ref = hl.get("reference_latency") or {}
+        v = ref.get("p50_ms")
+        return float(v) if v is not None else None
+    return None
+
+
 def load_rows() -> list[dict]:
     with CSV.open() as f:
-        return list(csv.DictReader(f))
+        rows = list(csv.DictReader(f))
+    # Overwrite latency_ms_p50 with the true c=1 serial-latency p50 when available.
+    for r in rows:
+        rid = r.get("run_id")
+        if not rid:
+            continue
+        c1 = _c1_latency_from_run(rid)
+        if c1 is not None:
+            r["latency_ms_p50"] = str(c1)
+    return rows
 
 
 def group(rows: list[dict], metric: str) -> dict[str, dict[str, float]]:

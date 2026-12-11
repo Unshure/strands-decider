@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import csv
 import pathlib
+import re
 from collections import defaultdict
 
 import matplotlib.pyplot as plt
@@ -47,8 +48,34 @@ METRICS = [
 ]
 
 
+_MODEL_SIZE_RE = re.compile(r"strands-decider-([A-Za-z0-9]+)", re.IGNORECASE)
+_SIZE_PARAM_BILLIONS = {
+    "e2b": 2.0,
+    "e4b": 4.0,
+    "12b": 12.0,
+    "26b": 26.0,
+    "26b-a4b": 26.0,
+    "31b": 31.0,
+    "2b": 2.0,  # legacy v1 qwen rows, if any
+}
+
+
 def short_model(model: str) -> str:
-    return model.rsplit("/", 1)[-1].replace("strands-decider-", "")
+    """Return just the size label, e.g. 'e2b', '31b', '26b'."""
+    m = _MODEL_SIZE_RE.search(model)
+    if not m:
+        return model.rsplit("/", 1)[-1]
+    size = m.group(1).lower()
+    # Collapse "26b-a4b" to "26b" per user request
+    return size.split("-")[0]
+
+
+def _sort_key(label: str) -> tuple[float, str]:
+    return (_SIZE_PARAM_BILLIONS.get(label.lower(), 1e9), label)
+
+
+def sorted_models(models) -> list[str]:
+    return sorted(models, key=_sort_key)
 
 
 def load_rows() -> list[dict]:
@@ -74,7 +101,7 @@ def draw_panel(ax, by_model: dict[str, dict[str, float]], title: str, log: bool 
         ax.set_title(title, fontsize=11)
         return
 
-    models = sorted(by_model.keys())
+    models = sorted_models(by_model.keys())
     n_models = len(models)
     n_inst = len(INSTANCE_ORDER)
     x = np.arange(n_models)
@@ -168,7 +195,7 @@ def plot_per_model(rows: list[dict]) -> None:
         if r.get("model"):
             all_models.add(short_model(r["model"]))
 
-    for model in sorted(all_models):
+    for model in sorted_models(all_models):
         model_rows = [r for r in rows if short_model(r.get("model", "")) == model]
         values_by_metric: dict[str, dict[str, float]] = {}
         for metric, _, _ in METRICS:

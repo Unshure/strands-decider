@@ -167,3 +167,57 @@ done
 # ap-northeast-1 CR
 aws ec2 cancel-capacity-reservation --capacity-reservation-id cr-0b9115b913c94a7c1 --region ap-northeast-1
 ```
+
+## Part 2 — `g6.48xlarge` cell in sa-east-1 (completed 2026-12-11)
+
+After the capacity hunts above exhausted all local regions, the final
+wide-sweep probe (18 remaining commercial regions) landed capacity in
+**`sa-east-1a`** on the FIRST shape attempt. Full probe matrix below.
+
+### CR (created + CANCELLED after sweep)
+
+| Instance      | CR ID                       | Region      | AZ            | Hourly   | Status       |
+|---------------|-----------------------------|-------------|---------------|----------|--------------|
+| `g6.48xlarge` | `cr-07f5e795b004e862c`      | sa-east-1   | sa-east-1a    | $22.69   | cancelled 2026-12-11T17:40Z (post-sweep) |
+
+Verified Sao Paulo on-demand pricing for `g6.48xlarge` via Pricing API on
+2026-12-11: **$22.6930/hr** — 70% premium over us-east-1's $13.3504 for
+the same SKU.
+
+### sa-east-1 region-local fixtures (left in place, cheap to keep)
+
+| Resource          | Name / ID                                                 | Notes |
+|-------------------|-----------------------------------------------------------|-------|
+| S3 bucket         | `strands-decider-perf-bench-sa-east-1-905418241359`      | Encrypted, public-access-blocked, in sa-east-1. Cell-specific `config/` + `artifacts/` prefixes deleted; `code/` + `scripts/` left for a future sa-east-1 run. |
+| Security group    | `strands-decider-perf-bench-sg` (`sg-0c94353860d916c9a`) | Default VPC `vpc-013078ca55054bfc7`, self-ingress on TCP 8000 |
+| IAM role/profile  | `strands-decider-perf-bench-role` / `-profile`           | Global — reused, no change |
+| Server AMI        | `ami-0a88778b2b39efd38`                                   | DL Base GPU OSS Ubuntu 22.04 (sa-east-1) |
+| Client AMI        | `ami-02c39dd292bc67e69`                                   | AL2023 x86_64 (sa-east-1) |
+| Default subnet    | `subnet-0adf57f77d06547f9`                                | sa-east-1a |
+
+### `g6e.48xlarge` / `g6.48xlarge` wide-region probe matrix (CreateCapacityReservation, 2026-12-11)
+
+| Region           | Enabled | g6e.48xlarge offered | g6.48xlarge offered | G/VT quota | Result |
+|------------------|---------|----------------------|---------------------|------------|--------|
+| us-west-1        | yes     | no                   | no                  | 768        | neither offered |
+| **sa-east-1**    | yes     | no                   | yes                 | 768        | **g6.48xlarge/sa-east-1b: InsufficientInstanceCapacity → sa-east-1a: CAPACITY (cr-07f5e795b004e862c, active)** |
+| eu-west-1        | yes     | no                   | yes                 | 768        | (not probed — sa-east-1 won first) |
+| eu-west-2        | yes     | —                    | —                   | —          | (not reached — sa-east-1 won first) |
+| eu-west-3        | yes     | —                    | —                   | —          | (not reached — sa-east-1 won first) |
+| ap-northeast-2   | yes     | —                    | —                   | —          | (not reached) |
+| ap-northeast-3   | yes     | —                    | —                   | —          | (not reached) |
+| ap-southeast-1   | yes     | —                    | —                   | —          | (not reached) |
+| eu-south-1/2, ap-southeast-3/4, ap-east-1, me-south-1, me-central-1, af-south-1, il-central-1 | no | — | — | — | region not opted in |
+
+Probe stopped at first live CR per the brief. If a future hunt extends to
+the remaining enabled regions, `eu-west-1` has `g6.48xlarge` offered and
+768 vCPU quota headroom.
+
+### Part 2 sweep outcome
+
+5/5 v2 gemma4 models ran green on the single g6.48xlarge host, 0% failures
+across concurrency 1..32, no OOMs. Full numbers in `results/summary.csv`
+and run artifacts under `results/runs/2026-12-11/g6.48xlarge_*`. The `8x
+L4-TP` accelerator row joins the cross-instance comparison plots at
+`results/graphs/`. See `results/HOWTO.md` "g6.48xlarge / multi-GPU
+(`--device-map auto`) addendum" for lessons-learned.

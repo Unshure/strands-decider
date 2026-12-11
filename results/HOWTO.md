@@ -684,3 +684,131 @@ parameters) is strictly worse.
   ISA mismatch does not bite.
 * If a future v3 ever ships a float16 checkpoint variant, revisit —
   Graviton2 has fp16 FMA.
+
+## g6.48xlarge / multi-GPU (`--device-map auto`) addendum
+
+Written after the Part 2 v2 sweep on `g6.48xlarge` (8x L4, 192 GB total VRAM)
+in `sa-east-1a` (Sao Paulo — the only region with live on-demand capacity
+after probing 20+ region/AZ combos in us-east-1, us-west-2, ca-central-1,
+eu-central-1, ap-southeast-2, ap-south-1, eu-west-* and friends). The CR
+`cr-07f5e795b004e862c` was created via `CreateCapacityReservation` and is
+`targeted`; launches must pass `--capacity-reservation-specification
+CapacityReservationTarget={CapacityReservationId=...}` to consume it.
+
+### M1. `--device-map auto` placement is accelerate's choice, not yours
+
+The CLI is `strands-decider serve <MODEL> --host 0.0.0.0 --port 8000
+--device cuda --device-map auto`. `--device cuda` is still required —
+`--device-map auto` only means "split across CUDA devices," the base
+`--device` still picks the family. accelerate reports the chosen placement
+in the `/health` body under `devices`:
+
+| Model      | bf16 weights | GPUs used          | Resident GPU VRAM |
+|------------|--------------|--------------------|-------------------|
+| E2B (~2B)  | ~4 GB        | cuda:0,1,2 (3/8)   | ~13 GB combined   |
+| E4B (~4B)  | ~8 GB        | cuda:0,1,2 (3/8)   | ~19 GB combined   |
+| 12B        | ~24 GB       | cuda:0..4 (5/8)    | ~33 GB combined   |
+| 26B-A4B    | ~52 GB       | cuda:0..6 (7/8)    | ~65 GB combined   |
+| 31B        | ~62 GB       | cuda:0..5 (6/8)    | ~80 GB combined   |
+
+Small models get spread across 3 GPUs regardless of fit (E2B and E4B
+would each fit on one L4; accelerate still picks 3). The last 1-2 GPUs
+stayed idle (~200 MB driver overhead) for every model in this sweep.
+If your budget asks for a "single-GPU small model" comparison, don't use
+`--device-map auto` — bind to one device with `--device cuda:0`
+(or leave `--device-map` unset) instead.
+
+### M2. `max_concurrency=1` caps throughput independently of GPU count
+
+The transformers backend returns `max_concurrency: 1` for every gemma4 v2
+checkpoint and does not micro-batch across concurrent requests. The result
+is the same throughput plateau the single-L4 `g6.xlarge` sibling already
+showed: peak RPS is reached by concurrency 4-16 and is flat from there.
+Adding GPUs grows VRAM headroom (room for bigger models and more KV cache),
+not throughput for a single model.
+
+Observed peak RPS (c=1-32 sweep, 0% failures throughout):
+
+| Model     | Peak RPS | Concurrency at peak | c=1 p50 ms | $/1k req |
+|-----------|----------|---------------------|-----------:|---------:|
+| E2B       | 7.01     | 1                   | 142.3      | $0.90    |
+| E4B       | 5.56     | 16                  | 183.4      | $1.13    |
+| 12B       | 3.52     | 4                   | 290.0      | $1.79    |
+| 26B-A4B   | 2.64     | 16                  | 383.4      | $2.39    |
+| 31B       | 1.34     | 4                   | 752.9      | $4.69    |
+
+### M3. 384 GB VRAM headroom is overkill for this workload
+
+The brief anticipated tight fit for 31B with KV cache. In practice accelerate
+spread the 62 GB of weights across 6 GPUs at ~13 GB each, leaving ~10 GB
+spare per GPU for KV cache, activations and the runtime. No OOM at any
+concurrency through 32; no need to shorten the preset or lower `timeout_s`.
+A `g6e.12xlarge` (4x L40S, 192 GB VRAM) or a `g6.24xlarge` (4x L4, 96 GB
+VRAM) would likely serve this 31B model too, at ~1/2 and ~1/5 the hourly
+burn respectively — the premise that you need 8x L4 for 31B gemma4 bf16
+did not hold.
+
+### M4. Transient systemd unit for the multi-model switcher
+
+The brief's `systemd-run` pattern lets you flip models without
+relaunching the host. One trap: `systemd-run --unit <name>` fails if the
+previous unit still exists ("Unit sd-server.service already exists"), and
+a vanilla `systemctl stop` leaves it around. Use:
+
+```sh
+sudo systemctl stop sd-server.service 2>/dev/null
+sudo systemctl reset-failed sd-server.service 2>/dev/null
+sleep 5
+sudo systemd-run --unit sd-server --collect --service-type=exec \
+  --uid=ubuntu --gid=ubuntu \
+  --working-directory=/home/ubuntu/strands-decider \
+  --setenv=HOME=/home/ubuntu \
+  --property=StandardOutput=append:/home/ubuntu/sd-server.log \
+  --property=StandardError=append:/home/ubuntu/sd-server.log \
+  /home/ubuntu/.local/bin/uv run strands-decider serve <MODEL> \
+    --host 0.0.0.0 --port 8000 --device cuda --device-map auto
+```
+
+`--collect` auto-removes the unit on exit so the next model gets a clean
+name. `reset-failed` handles the case where the previous process crashed.
+Saved ~8-10 min per model vs. relaunching the whole instance.
+
+### M5. Multi-SSM-command contention on one client
+
+`aws ssm send-command` is fire-and-forget; two back-to-back commands on
+the same instance run concurrently, not sequentially. Dispatching
+`smoke` and `standard` in one block will have them race and hit the
+benchmark runner's "baseline already exists" path on `standard`. Wait for
+smoke to reach `Status=Success` before dispatching standard, or combine
+both into one SSM command with `&&`.
+
+### M6. Pricing — don't assume the us-east-1 rate
+
+`g6.48xlarge` on-demand in `sa-east-1` is **$22.69/hr** per the Pricing API
+(not the $13.35 us-east-1 figure). Verify before writing
+`environment.yaml.pricing.hourly_usd`:
+
+```sh
+aws pricing get-products --region us-east-1 --service-code AmazonEC2 \
+  --filters 'Type=TERM_MATCH,Field=instanceType,Value=g6.48xlarge' \
+            'Type=TERM_MATCH,Field=location,Value=South America (Sao Paulo)' \
+            'Type=TERM_MATCH,Field=operatingSystem,Value=Linux' \
+            'Type=TERM_MATCH,Field=tenancy,Value=Shared' \
+            'Type=TERM_MATCH,Field=preInstalledSw,Value=NA' \
+            'Type=TERM_MATCH,Field=capacitystatus,Value=Used'
+```
+
+### M7. Capacity Reservations stop billing only when CANCELLED
+
+A CR without a running instance still bills at the full on-demand rate
+until its `EndDate` or until you cancel it. After the last model,
+immediately:
+
+```sh
+aws ec2 terminate-instances --region <region> --instance-ids <server> <client>
+aws ec2 cancel-capacity-reservation --region <region> --capacity-reservation-id <id>
+```
+
+On a $22.69/hr g6.48xlarge in sa-east-1 a forgotten 48-hour CR costs
+~$1089 even if the host is already gone. Cancel first, verify
+`State: cancelled` before walking away.

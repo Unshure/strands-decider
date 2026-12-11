@@ -27,10 +27,11 @@ CSV = REPO / "results" / "summary.csv"
 OUT = REPO / "results" / "graphs"
 OUT.mkdir(exist_ok=True)
 
-INSTANCE_ORDER = ["g6.xlarge", "g6e.xlarge", "c7i.2xlarge", "c6g.2xlarge"]
+INSTANCE_ORDER = ["g6.xlarge", "g6e.xlarge", "g6.48xlarge", "c7i.2xlarge", "c6g.2xlarge"]
 INSTANCE_COLOR = {
     "g6.xlarge": "#4C72B0",
     "g6e.xlarge": "#55A868",
+    "g6.48xlarge": "#DD8452",
     "c7i.2xlarge": "#C44E52",
     "c6g.2xlarge": "#8172B2",
 }

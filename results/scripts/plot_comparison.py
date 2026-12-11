@@ -22,7 +22,7 @@ from collections import defaultdict
 
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.ticker import LogLocator, ScalarFormatter
+from matplotlib.ticker import LogLocator, MultipleLocator, ScalarFormatter
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 CSV = REPO / "results" / "summary.csv"
@@ -312,9 +312,12 @@ def plot_instance_scaling(rows: list[dict], instance_type: str) -> None:
         ax.set_xticks(xs)
         ax.set_xticklabels(models, rotation=0, fontsize=9)
         ax.set_title(title, fontsize=10)
-        if metric in {"latency_ms_p50", "cost_usd_per_1k_requests"} and any(
-            models_present[m].get(metric, 0) > 0 for m in models
-        ):
+        has_data = any(models_present[m].get(metric, 0) > 0 for m in models)
+        if metric == "latency_ms_p50" and has_data:
+            # Linear scale with 500 ms steps per user request
+            ax.yaxis.set_major_locator(MultipleLocator(500))
+            ax.yaxis.set_minor_locator(MultipleLocator(100))
+        elif metric == "cost_usd_per_1k_requests" and has_data:
             ax.set_yscale("log")
             _plain_log_ticks(ax)
         ax.grid(axis="y", alpha=0.3)

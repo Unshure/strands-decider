@@ -1,0 +1,26 @@
+{
+  "run_id": "g6.48xlarge_StrandsAgents-strands-decider-E2B-gemma4-v2-2611_20261211T163644Z",
+  "timestamp_utc": "2026-12-11T16:36:44Z",
+  "model": "StrandsAgents/strands-decider-E2B-gemma4-v2-2611",
+  "model_revision": "main",
+  "instance_type": "g6.48xlarge",
+  "accelerator": "8xL4-TP",
+  "backend": "strands-decider",
+  "backend_version": "0.0.0+workspace-HEAD-959b30b3",
+  "workload": {
+    "name": "strands-decider-standard",
+    "concurrency": 1,
+    "prompt_tokens": 256,
+    "output_tokens": 4,
+    "num_requests": 403
+  },
+  "metrics": {
+    "latency_ms_p50": 142.25,
+    "latency_ms_p95": 144.57,
+    "latency_ms_p99": 144.57,
+    "throughput_rps": 7.0072,
+    "cost_usd_per_hour": 22.693,
+    "cost_usd_per_1k_requests": 0.8995
+  },
+  "notes": "g6.48xlarge, 8x L4 via --device-map auto; sa-east-1a Sao Paulo (only region with live capacity after hunting 20+ region/AZ combos for g6e.48xlarge/g6.48xlarge). Server via systemd-run (transient unit). CR cr-07f5e795b004e862c. --device-map auto placed the ~4 GB bf16 E2B weights across 3 GPUs (cuda:0/1/2 ~13 GB resident); GPUs 3-7 idle. Backend transformers/cuda:0/bfloat16 with max_concurrency=1 (no micro-batching) — throughput plateaus around 7 RPS regardless of client concurrency, matching the g6.xlarge sibling. 0% failures through concurrency 32. Massively underused host for this model size."
+}

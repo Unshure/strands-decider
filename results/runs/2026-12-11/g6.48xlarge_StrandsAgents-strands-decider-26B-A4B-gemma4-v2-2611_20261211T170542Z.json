@@ -1,0 +1,26 @@
+{
+  "run_id": "g6.48xlarge_StrandsAgents-strands-decider-26B-A4B-gemma4-v2-2611_20261211T170542Z",
+  "timestamp_utc": "2026-12-11T17:05:42Z",
+  "model": "StrandsAgents/strands-decider-26B-A4B-gemma4-v2-2611",
+  "model_revision": "main",
+  "instance_type": "g6.48xlarge",
+  "accelerator": "8xL4-TP",
+  "backend": "strands-decider",
+  "backend_version": "0.0.0+workspace-HEAD-959b30b3",
+  "workload": {
+    "name": "strands-decider-standard",
+    "concurrency": 16,
+    "prompt_tokens": 256,
+    "output_tokens": 4,
+    "num_requests": 403
+  },
+  "metrics": {
+    "latency_ms_p50": 6059.11,
+    "latency_ms_p95": 6067.58,
+    "latency_ms_p99": 6077.86,
+    "throughput_rps": 2.6353,
+    "cost_usd_per_hour": 22.693,
+    "cost_usd_per_1k_requests": 2.3914
+  },
+  "notes": "g6.48xlarge, 8x L4 via --device-map auto; sa-east-1a Sao Paulo; --device-map auto placed 26B-A4B MoE (~52 GB bf16) across 7 GPUs (cuda:0..6, ~65 GB combined); GPU 7 idle. Backend transformers/cuda:0/bfloat16 with max_concurrency=1. Peak RPS 2.64 at concurrency 16; 0% failures through 32."
+}

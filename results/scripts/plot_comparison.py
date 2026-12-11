@@ -22,7 +22,7 @@ from collections import defaultdict
 
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.ticker import ScalarFormatter
+from matplotlib.ticker import LogLocator, ScalarFormatter
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 CSV = REPO / "results" / "summary.csv"
@@ -50,12 +50,28 @@ METRICS = [
 
 
 def _plain_log_ticks(ax) -> None:
-    """Show log-scaled y-axis ticks as whole numbers (e.g., 200, not 2x10^2)."""
+    """Show log-scaled y-axis ticks as whole numbers, with fewer total ticks."""
     fmt = ScalarFormatter()
     fmt.set_scientific(False)
     fmt.set_useOffset(False)
+    # Major ticks at 1, 10, 100, 1000, ... — cuts clutter vs. the default 1,2,3,...
+    ax.yaxis.set_major_locator(LogLocator(base=10.0, subs=(1.0,), numticks=6))
+    ax.yaxis.set_minor_locator(LogLocator(base=10.0, subs=(2.0, 5.0), numticks=12))
     ax.yaxis.set_major_formatter(fmt)
     ax.yaxis.set_minor_formatter(fmt)
+
+
+def _bar_label(v: float) -> str:
+    """Plain-number formatting for value-on-bar labels (never scientific)."""
+    if v == 0:
+        return "0"
+    if abs(v) >= 100:
+        return f"{v:.0f}"
+    if abs(v) >= 10:
+        return f"{v:.1f}"
+    if abs(v) >= 1:
+        return f"{v:.2f}"
+    return f"{v:.3f}"
 
 
 _MODEL_SIZE_RE = re.compile(r"strands-decider-([A-Za-z0-9]+)", re.IGNORECASE)
@@ -125,7 +141,7 @@ def draw_panel(ax, by_model: dict[str, dict[str, float]], title: str, log: bool 
             if v > 0:
                 ax.bar(xi, v, bar_w, color=INSTANCE_COLOR[inst], label=None if labeled else inst)
                 labeled = True
-                ax.text(xi, v, f"{v:.3g}", ha="center", va="bottom", fontsize=7)
+                ax.text(xi, v, _bar_label(v), ha="center", va="bottom", fontsize=7)
             else:
                 ax.text(
                     xi,
@@ -228,7 +244,7 @@ def plot_per_model(rows: list[dict]) -> None:
                 v = vals.get(inst, 0.0)
                 if v > 0:
                     ax.bar(i, v, 0.7, color=INSTANCE_COLOR[inst])
-                    ax.text(i, v, f"{v:.3g}", ha="center", va="bottom", fontsize=8)
+                    ax.text(i, v, _bar_label(v), ha="center", va="bottom", fontsize=8)
                 else:
                     ax.bar(i, 0, 0.7, color=INSTANCE_COLOR[inst])
                     ax.text(
@@ -287,7 +303,7 @@ def plot_instance_scaling(rows: list[dict], instance_type: str) -> None:
             v = models_present[m].get(metric, 0.0)
             if v > 0:
                 ax.bar(i, v, 0.7, color=color)
-                ax.text(i, v, f"{v:.3g}", ha="center", va="bottom", fontsize=8)
+                ax.text(i, v, _bar_label(v), ha="center", va="bottom", fontsize=8)
             else:
                 ax.bar(i, 0, 0.7, color=color)
                 ax.text(

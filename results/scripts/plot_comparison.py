@@ -22,6 +22,7 @@ from collections import defaultdict
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.ticker import ScalarFormatter
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 CSV = REPO / "results" / "summary.csv"
@@ -46,6 +47,15 @@ METRICS = [
         "cost_per_1k_by_model.png",
     ),
 ]
+
+
+def _plain_log_ticks(ax) -> None:
+    """Show log-scaled y-axis ticks as whole numbers (e.g., 200, not 2x10^2)."""
+    fmt = ScalarFormatter()
+    fmt.set_scientific(False)
+    fmt.set_useOffset(False)
+    ax.yaxis.set_major_formatter(fmt)
+    ax.yaxis.set_minor_formatter(fmt)
 
 
 _MODEL_SIZE_RE = re.compile(r"strands-decider-([A-Za-z0-9]+)", re.IGNORECASE)
@@ -133,6 +143,7 @@ def draw_panel(ax, by_model: dict[str, dict[str, float]], title: str, log: bool 
     ax.set_title(title, fontsize=10)
     if log:
         ax.set_yscale("log")
+        _plain_log_ticks(ax)
     ax.grid(axis="y", alpha=0.3)
     ax.set_axisbelow(True)
 
@@ -237,6 +248,7 @@ def plot_per_model(rows: list[dict]) -> None:
                 v > 0 for v in vals.values()
             ):
                 ax.set_yscale("log")
+                _plain_log_ticks(ax)
             ax.grid(axis="y", alpha=0.3)
             ax.set_axisbelow(True)
 
@@ -288,6 +300,7 @@ def plot_instance_scaling(rows: list[dict], instance_type: str) -> None:
             models_present[m].get(metric, 0) > 0 for m in models
         ):
             ax.set_yscale("log")
+            _plain_log_ticks(ax)
         ax.grid(axis="y", alpha=0.3)
         ax.set_axisbelow(True)
 

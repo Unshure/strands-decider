@@ -1,0 +1,91 @@
+# Measure cognitive complexity with a decider
+
+**Experimental.** Written to be read rather than deployed.
+
+`measure.py` scores a text on six psycholinguistic complexity features from
+[Clark, Martin & Mahowald (2026), *Why is AI-generated language so hard to understand?*](https://arxiv.org/html/2610.29162v1).
+Four come straight from a spaCy parse; two ask a local Strands Decider server a `noul`
+question per candidate the parse surfaces.
+
+| Feature | How it is measured |
+| --- | --- |
+| Mean dependency length | `abs(token.i - token.head.i)` averaged over non-root tokens |
+| Object relative clauses | `relcl` verbs whose own subject is not the antecedent |
+| Stacked noun compounds | maximal chains of three or more nouns under `compound` |
+| Word surprisal | `9 - zipf_frequency` from [`wordfreq`](https://pypi.org/project/wordfreq/) |
+| Denominal verbs | every `VERB` candidate asked yes/no by the decider |
+| Inanimate subject + animate verb | every `(verb, nsubj)` pair asked yes/no by the decider |
+
+The two decider questions a sentence raises travel in one request, so the sentence is
+encoded once and each extra question costs only its own tokens
+([designs/inference.md](../../designs/inference.md#asking-many-questions-is-nearly-free)).
+
+## Install
+
+```bash
+pip install strands-decider spacy wordfreq
+python -m spacy download en_core_web_sm
+```
+
+`en_core_web_trf` gives sharper dependency parses at the cost of size and speed; pass
+`--spacy-model en_core_web_trf` if you install it.
+
+## Run
+
+```bash
+strands-decider serve StrandsAgents/strands-decider-E2B-gemma4-v2-2611 --port 8099
+python examples/complexity_measures/measure.py                       # scores sample.txt
+python examples/complexity_measures/measure.py your_document.txt --show-hits
+```
+
+`STRANDS_DECIDER_URL` overrides the endpoint (default `http://127.0.0.1:8099`).
+
+## What you get
+
+```json
+{
+  "size": { "tokens": 128, "sentences": 10, "words": 110 },
+  "totals": {
+    "object_relative_clauses": 2,
+    "stacked_noun_compounds": 2,
+    "long_dep_tokens": 7,
+    "rare_word_tokens": 3,
+    "denominal_verbs": 1,
+    "inanimate_animate_pairs": 3
+  },
+  "rates": {
+    "mean_dependency_length": 2.83,
+    "mean_word_surprisal": 3.14,
+    "object_relative_clauses_per_100_sentences": 20.0,
+    "stacked_noun_compounds_per_1k_tokens": 15.6,
+    "denominal_verbs_per_1k_tokens": 7.8,
+    "inanimate_animate_pairs_per_100_sentences": 30.0
+  },
+  "flesch_reading_ease": 48.2,
+  "reading_load": 14.8,
+  "reading_load_per_100_words": 13.5
+}
+```
+
+- **Totals** count absolute hits — shorter docs with the same density finish lower.
+- **Rates** are the paper's density metrics; useful within a single document.
+- **Flesch Reading Ease** is the classic sentence-length × syllable metric; higher is easier
+  (60+ = standard, 30–50 = college, under 30 = hard).
+- **Reading load** sums the hits with the weights in `LOAD_WEIGHTS` — tune on your own data.
+
+With `--show-hits` the script also prints each flagged sentence with the candidate that
+raised the flag, so you can judge the prompt and threshold yourself.
+
+## Caveats
+
+- **Not a replication.** The paper uses a trigram KenLM against a matched reference corpus
+  for surprisal and standardises dependency length against Wikipedia's sentence-length
+  distribution. This script uses unigram surprisal and raw mean arc length. The numbers are
+  comparable *within* one text, not across the paper's tables.
+- **Prompts and thresholds are illustrative.** The paper's classifier (Jev, a hosted API)
+  is not this decider. Tune the `noul` instructions and the `PRESENT = 0.5` cutoff on your
+  own labelled sample before trusting counts at scale.
+- **Prefilter costs.** Every `VERB` in a sentence turns into a decider question; a
+  frequency-based prefilter (lemma more common as a noun than a verb in the reference
+  corpus) would cut the request count. The script keeps the prefilter explicit so you can
+  see what the parse surfaces.

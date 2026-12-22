@@ -1,0 +1,1 @@
+To change your membership, first look at the membership help page on the website. Then send us a request through the proper channel, listing what you want to change and why. We will not process requests that come in after the monthly cutoff until the next billing cycle starts.

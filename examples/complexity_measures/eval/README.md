@@ -20,7 +20,8 @@ require the two composite scores to differ by less than `SAME_TOLERANCE`
 
 | id | a | b | harder | source of truth |
 | --- | --- | --- | --- | --- |
-| `vllm-inference-flow` | `ed3e89a` | `208b7a1` | `a` | Author rewrite; agentic reviewers scored 6.8 → 6.0 |
+| `vllm-inference-flow.full-rewrite` | `ed3e89a` | `208b7a1` | `a` | Author rewrite of a design doc; agentic reviewers scored 6.8 - 6.0 |
+| `policy-formal-vs-plain` | formal | plain | `a` | A short membership-policy paragraph and its plain-English rewrite. The reading-load features barely separate the two; Flesch carries the signal. |
 
 ## Run
 

@@ -77,6 +77,21 @@ def strip_fenced_code(text: str) -> str:
     return _FENCED_CODE.sub("", text)
 
 
+_INLINE_CODE = re.compile(r"`+([^`\n]+)`+")
+"""A markdown inline-code span, from a single backtick pair up through longer runs."""
+
+
+def strip_inline_code(text: str) -> str:
+    """Replace every inline `code` span with the placeholder noun `code`.
+
+    Inline identifiers like `PrefixBidirModelState` otherwise fool every token-level metric:
+    spaCy reads them as one long word, wordfreq does not know them (so surprisal spikes), and
+    the Flesch syllable counter counts vowel groups across an entire camelCase identifier.
+    A short known English noun keeps sentence grammar intact without any of that distortion.
+    """
+    return _INLINE_CODE.sub("code", text)
+
+
 PERSON_PRONOUNS = frozenset(
     "i me my mine we us our ours you your yours he him his she her hers they them their theirs "
     "who whom whose".split()
@@ -448,7 +463,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"    python -m spacy download {args.spacy_model}"
         ) from exc
 
-    doc = nlp(strip_fenced_code(args.document.read_text()))
+    doc = nlp(strip_inline_code(strip_fenced_code(args.document.read_text())))
     counts = measure(doc, HttpDecider())
     print(json.dumps(report(counts), indent=2))
 

@@ -29,7 +29,13 @@ import spacy
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-from measure import HttpDecider, measure, report, strip_fenced_code  # noqa: E402
+from measure import (  # noqa: E402
+    HttpDecider,
+    measure,
+    report,
+    strip_fenced_code,
+    strip_inline_code,
+)
 
 SAME_TOLERANCE = 0.15
 """`overall_difficulty` points. Scores closer than this count as a `same` verdict.
@@ -47,7 +53,7 @@ def predict(score_a: float, score_b: float) -> str:
 
 
 def score(nlp, decider: HttpDecider, path: Path) -> dict:
-    doc = nlp(strip_fenced_code(path.read_text()))
+    doc = nlp(strip_inline_code(strip_fenced_code(path.read_text())))
     return report(measure(doc, decider))
 
 

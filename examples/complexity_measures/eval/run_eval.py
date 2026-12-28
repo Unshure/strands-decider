@@ -30,11 +30,13 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
 from measure import (  # noqa: E402
+    SPACY_MODEL,
     HttpDecider,
+    load_baseline,
     measure,
+    parse,
     report,
-    strip_fenced_code,
-    strip_inline_code,
+    warn_if_parser_differs,
 )
 
 SAME_TOLERANCE = {"overall_difficulty": 0.15, "distance_from_human": 0.1}
@@ -52,15 +54,16 @@ def predict(score_a: float, score_b: float, tolerance: float) -> str:
     return "a" if score_a > score_b else "b"
 
 
-def score(nlp, decider: HttpDecider | None, path: Path) -> dict:
-    doc = nlp(strip_inline_code(strip_fenced_code(path.read_text())))
-    return report(measure(doc, decider))
+def score(nlp, decider: HttpDecider | None, baseline: dict, path: Path) -> dict:
+    doc = parse(nlp, path.read_text())
+    counts = measure(doc, decider, noun_lemmas=frozenset(baseline["noun_lemmas"].split()))
+    return report(counts, baseline)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--dataset", type=Path, default=HERE / "dataset.jsonl")
-    parser.add_argument("--spacy-model", default="en_core_web_sm")
+    parser.add_argument("--spacy-model", default=SPACY_MODEL)
     parser.add_argument("--score", choices=sorted(SAME_TOLERANCE), default="overall_difficulty")
     parser.add_argument(
         "--no-decider", action="store_true", help="skip the two decider-judged features"
@@ -75,14 +78,16 @@ def main(argv: list[str] | None = None) -> int:
             f"    python -m spacy download {args.spacy_model}"
         ) from exc
 
+    baseline = load_baseline()
+    warn_if_parser_differs(args.spacy_model, baseline)
     decider = None if args.no_decider else HttpDecider()
     pairs = [json.loads(line) for line in args.dataset.read_text().splitlines() if line.strip()]
 
     rows: list[dict] = []
     correct = 0
     for pair in pairs:
-        a = score(nlp, decider, (HERE / pair["a"]).resolve())
-        b = score(nlp, decider, (HERE / pair["b"]).resolve())
+        a = score(nlp, decider, baseline, (HERE / pair["a"]).resolve())
+        b = score(nlp, decider, baseline, (HERE / pair["b"]).resolve())
         guess = predict(a[args.score], b[args.score], SAME_TOLERANCE[args.score])
         hit = guess == pair["harder"]
         correct += hit

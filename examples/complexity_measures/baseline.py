@@ -23,9 +23,11 @@ import json
 import re
 import sys
 import urllib.request
+from collections import Counter
 from pathlib import Path
 
 import spacy
+from spacy.tokens import Doc
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -33,7 +35,9 @@ from measure import (
     BASELINE,
     DEP_LENGTH_BINS,
     MIN_WORDS,
+    SPACY_MODEL,
     HttpDecider,
+    mark_placeholders,
     measure,
     rates,
     strip_fenced_code,
@@ -78,25 +82,43 @@ def wikitext_articles() -> list[str]:
     return articles
 
 
+def noun_dominant_lemmas(docs: list[Doc]) -> list[str]:
+    """Lemmas the corpus uses more often as a noun than as a verb: the denominal prefilter."""
+    nouns: Counter[str] = Counter()
+    verbs: Counter[str] = Counter()
+    for doc in docs:
+        for t in doc:
+            if t.lemma_.isalpha():
+                if t.pos_ == "NOUN":
+                    nouns[t.lemma_.lower()] += 1
+                elif t.pos_ == "VERB":
+                    verbs[t.lemma_.lower()] += 1
+    return sorted(lemma for lemma, n in nouns.items() if n > verbs[lemma])
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("documents", nargs="*", type=Path, help="default: WikiText-103")
     parser.add_argument("--name", default="WikiText-103 test+validation (Wikipedia, 2016)")
     parser.add_argument("--out", type=Path, default=BASELINE)
-    parser.add_argument("--spacy-model", default="en_core_web_sm")
+    parser.add_argument("--spacy-model", default=SPACY_MODEL)
     parser.add_argument("--decider", action="store_true", help="also score the decider features")
     args = parser.parse_args(argv)
 
-    if args.documents:
-        texts = [strip_inline_code(strip_fenced_code(p.read_text())) for p in args.documents]
-    else:
-        texts = wikitext_articles()
+    raw = [p.read_text() for p in args.documents] if args.documents else wikitext_articles()
+    prepared = [strip_inline_code(strip_fenced_code(text)) for text in raw]
 
     nlp = spacy.load(args.spacy_model)
+    docs = [
+        mark_placeholders(doc, starts)
+        for doc, starts in nlp.pipe(prepared, as_tuples=True, batch_size=8)
+    ]
+    noun_lemmas = noun_dominant_lemmas(docs)
+    prefilter = frozenset(noun_lemmas)
     decider = HttpDecider() if args.decider else None
     counts = [
         c
-        for c in (measure(doc, decider) for doc in nlp.pipe(texts, batch_size=8))
+        for c in (measure(doc, decider, noun_lemmas=prefilter) for doc in docs)
         if c.rate_words >= MIN_WORDS
     ]
 
@@ -121,6 +143,7 @@ def main(argv: list[str] | None = None) -> int:
         "dependency_length_bins": [list(b) for b in DEP_LENGTH_BINS],
         "dependency_length_bin_weights": weights,
         "features": features,
+        "noun_lemmas": " ".join(noun_lemmas),
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(baseline, indent=1) + "\n")

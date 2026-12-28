@@ -14,8 +14,11 @@ local Strands Decider server a `noul` question per candidate the parse surfaces.
 | Dependency length | the paper's length-standardized mean arc length (Appendix B.3) | words |
 | Stacked noun compounds | `compound` chains holding three or more common nouns | per 1k words |
 | Word surprisal | `9 - zipf_frequency` from [`wordfreq`](https://pypi.org/project/wordfreq/) | mean per word |
-| Denominal verbs | every `VERB` candidate asked yes/no by the decider | per 1k sentences |
-| Inanimate subject + animate verb | every `(verb, nsubj)` pair asked yes/no by the decider | per 1k sentences |
+| Denominal verbs | verbs whose lemma the human corpus uses mostly as a noun, asked yes/no by the decider | per 1k sentences |
+| Inanimate subject + animate verb | active `(verb, nsubj)` pairs asked yes/no by the decider | per 1k sentences |
+
+Inline code becomes the placeholder noun `code`, so the sentence still parses, and word counts
+skip it, as the paper's do.
 
 Dependency length bins sentences by word count (1–5, 6–10, 11–15, 16–20, 21–30; longer ones
 are left out), takes each bin's mean arc length, and weights the bins by the share of arcs
@@ -30,12 +33,13 @@ encoded once and each extra question costs only its own tokens
 
 ```bash
 pip install strands-decider spacy wordfreq
-python -m spacy download en_core_web_sm
+python -m spacy download en_core_web_trf
 ```
 
-`en_core_web_trf` gives sharper dependency parses at the cost of size and speed; pass
-`--spacy-model en_core_web_trf` if you install it. A baseline built with one model should be
-compared with documents parsed by the same model.
+The default parser is `en_core_web_trf`, the one the paper used. It needs a torch that still
+has `torch.jit.script`: it loads with torch 2.8.0 and fails with 2.16.0. Rates from two parsers
+are not comparable, so the scripts warn when a document's parser differs from the baseline's.
+`--spacy-model en_core_web_sm` with a baseline built the same way is the light option.
 
 ## Run
 
@@ -52,9 +56,10 @@ python examples/complexity_measures/measure.py your_document.txt --no-decider  #
 
 `baselines/wikitext103.json` holds 121 Wikipedia articles from the test and validation splits
 of [WikiText-103](https://huggingface.co/datasets/Salesforce/wikitext) (Good and Featured
-articles, released 2016, 385k words), parsed with `en_core_web_sm`. It stores the
-dependency-length bin weights and every article's rates. Rebuild it, or build one for your
-own genre from human-written files, with `baseline.py`:
+articles, released 2016, 385k words), parsed with `en_core_web_trf`. It stores the
+dependency-length bin weights, every article's rates, and the 6,895 lemmas the corpus uses more
+often as a noun than as a verb (the denominal-verb prefilter). Rebuild it, or build one for
+your own genre from human-written files, with `baseline.py` (81 seconds on an M4 Pro):
 
 ```bash
 pip install pyarrow
@@ -66,14 +71,13 @@ python examples/complexity_measures/measure.py your_document.txt \
 ```
 
 The shipped baseline has no decider features: scoring them on the corpus takes one decider
-request per sentence (about 17,000). Pass `--decider` to `baseline.py` with a server running
+request per sentence (about 19,500). Pass `--decider` to `baseline.py` with a server running
 to add them.
 
 Its means sit near the Wikipedia lines of the paper's Figure 5: object relatives with a
-relativizer 0.37 per 1k words (paper about 0.3), stacked nouns 1.6 (about 2), dependency length
-2.25 (about 2.3, with `en_core_web_trf`). Object relatives without a relativizer come out
-higher, 0.82 against about 0.35; the rule also counts gaps in intransitive clauses ("the year
-she left").
+relativizer 0.40 per 1k words (paper about 0.3), stacked nouns 1.8 (about 2), dependency length
+2.26 (about 2.3). Object relatives without a relativizer come out higher, 0.84 against about
+0.35; the rule also counts gaps in intransitive clauses ("the year she left").
 
 ## What you get
 
@@ -81,27 +85,27 @@ Parse-only output for `sample.txt`, trimmed:
 
 ```json
 {
-  "size": { "tokens": 138, "sentences": 10, "words": 115 },
+  "size": { "tokens": 138, "sentences": 11, "words": 115 },
   "rates": {
-    "object_relatives_with_relativizer_per_1k_words": 0.0,
+    "object_relatives_with_relativizer_per_1k_words": 8.696,
     "object_relatives_without_relativizer_per_1k_words": 17.391,
     "denominal_verbs_per_1k_sentences": null,
     "inanimate_animate_pairs_per_1k_sentences": null,
-    "dependency_length": 1.953,
-    "stacked_noun_compounds_per_1k_words": 34.783,
+    "dependency_length": 2.041,
+    "stacked_noun_compounds_per_1k_words": 26.087,
     "mean_word_surprisal": 3.92
   },
   "human_comparison": {
     "stacked_noun_compounds_per_1k_words": {
-      "value": 34.783, "human_mean": 1.635, "human_sd": 1.424, "z": 23.27, "percentile": 100.0
+      "value": 26.087, "human_mean": 1.839, "human_sd": 1.588, "z": 15.27, "percentile": 100.0
     }
   },
-  "distance_from_human": 8.08,
+  "distance_from_human": 4.07,
   "short_document": true,
-  "flesch_reading_ease": 7.57,
-  "reading_load": 24.6,
-  "reading_load_per_100_words": 21.39,
-  "overall_difficulty": 8.19
+  "flesch_reading_ease": 8.63,
+  "reading_load": 26.6,
+  "reading_load_per_100_words": 23.13,
+  "overall_difficulty": 8.42
 }
 ```
 
@@ -123,15 +127,16 @@ raised the flag, so you can judge the rules, the prompt and the threshold yourse
 ## Caveats
 
 - **Not a replication.** The paper uses trigram KenLM models against matched reference corpora
-  for its n-gram measures and `en_core_web_trf` for parsing. This script uses unigram
-  surprisal and `en_core_web_sm` by default.
+  for its n-gram measures; this script uses unigram surprisal.
+- **Short documents swing.** Under 200 words (`short_document`), one hit moves a rate by
+  several standard deviations: one noun stack in the 49-word plain policy paragraph puts it
+  12 standard deviations above Wikipedia.
 - **Match the genre.** Wikipedia is the paper's reference for dependency length, but other
   genres differ: in the paper, chat has a fifth of Wikipedia's stacked nouns. Build a baseline
   from human writing of the genre you score, from before 2023 where you can.
 - **Prompts and thresholds are illustrative.** The paper's classifier (Jev, a hosted API)
   is not this decider. Tune the `noul` instructions and the `PRESENT = 0.5` cutoff on your
   own labelled sample before trusting counts at scale.
-- **Prefilter costs.** Every `VERB` in a sentence turns into a decider question; a
-  frequency-based prefilter (lemma more common as a noun than a verb in the reference
-  corpus) would cut the request count. The script keeps the prefilter explicit so you can
-  see what the parse surfaces.
+- **The prefilter depends on the corpus.** A verb whose lemma the baseline corpus never uses
+  as a noun ("footnote" in WikiText) is not asked about, so build the baseline from the genre
+  you score.

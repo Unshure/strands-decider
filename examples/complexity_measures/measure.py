@@ -21,9 +21,12 @@ Deterministic (parse-only):
 
 Hybrid (parse surfaces candidates, decider judges them):
 
-- **Denominal verbs.** Every `VERB` candidate is asked yes/no.
-- **Inanimate subject with animate verb.** Every `(verb, nsubj)` pair with a non-person
+- **Denominal verbs.** Every verb whose lemma the human corpus uses mostly as a noun is asked
+  yes/no.
+- **Inanimate subject with animate verb.** Every active `(verb, nsubj)` pair with a non-person
   pronoun or a noun subject is asked yes/no. Clear person pronouns are skipped.
+
+Inline-code spans become the placeholder `code`, which the parse sees but word counts skip.
 
 One decider request per sentence, batching every `noul` question that sentence raises, so the
 state is read once ([designs/inference.md](../../designs/inference.md#asking-many-questions-is-nearly-free)).
@@ -74,6 +77,9 @@ PRESENT = 0.5
 BASELINE = Path(__file__).with_name("baselines") / "wikitext103.json"
 """Human reference: per-document rates and dependency-length bin weights (`baseline.py`)."""
 
+SPACY_MODEL = "en_core_web_trf"
+"""The parser the paper used. The baseline must be built with the parser documents use."""
+
 MIN_WORDS = 200
 """Below this, a handful of hits swings every rate: the baseline skips such documents, and the
 report marks them `short_document`."""
@@ -95,15 +101,44 @@ _INLINE_CODE = re.compile(r"`+([^`\n]+)`+")
 """A markdown inline-code span, from a single backtick pair up through longer runs."""
 
 
-def strip_inline_code(text: str) -> str:
+PLACEHOLDER = "code"
+
+
+def strip_inline_code(text: str) -> tuple[str, list[int]]:
     """Replace every inline `code` span with the placeholder noun `code`.
 
     Inline identifiers like `PrefixBidirModelState` otherwise fool every token-level metric:
     spaCy reads them as one long word, wordfreq does not know them (so surprisal spikes), and
     the Flesch syllable counter counts vowel groups across an entire camelCase identifier.
     A short known English noun keeps sentence grammar intact without any of that distortion.
+
+    Returns the new text and the character offset of each placeholder.
     """
-    return _INLINE_CODE.sub("code", text)
+    parts: list[str] = []
+    starts: list[int] = []
+    length = last = 0
+    for match in _INLINE_CODE.finditer(text):
+        parts.append(text[last : match.start()])
+        length += match.start() - last
+        starts.append(length)
+        parts.append(PLACEHOLDER)
+        length += len(PLACEHOLDER)
+        last = match.end()
+    parts.append(text[last:])
+    return "".join(parts), starts
+
+
+def mark_placeholders(doc: Doc, starts: Sequence[int]) -> Doc:
+    """Record which tokens are inline-code placeholders, so word counts can skip them."""
+    at = set(starts)
+    doc.user_data["placeholders"] = {t.i for t in doc if t.idx in at}
+    return doc
+
+
+def parse(nlp: Any, text: str) -> Doc:
+    """Parse markdown `text` with code blocks dropped and inline code replaced."""
+    clean, starts = strip_inline_code(strip_fenced_code(text))
+    return mark_placeholders(nlp(clean), starts)
 
 
 PERSON_PRONOUNS = frozenset(
@@ -249,18 +284,30 @@ def flesch_reading_ease(words: int, sentences: int, syllables: int) -> float:
 # --------------------------------------------------------------------------- hybrid candidates
 
 
-def denominal_candidates(sent: Span) -> list[Token]:
-    """Every alphabetic verb in the sentence. The decider does the filtering."""
-    return [t for t in sent if t.pos_ == "VERB" and t.lemma_.isalpha()]
+def denominal_candidates(sent: Span, noun_lemmas: frozenset[str] | None) -> list[Token]:
+    """Verbs whose lemma the human corpus uses mostly as a noun, as in the paper.
+
+    With `noun_lemmas=None` every alphabetic verb is a candidate.
+    """
+    return [
+        t
+        for t in sent
+        if t.pos_ == "VERB"
+        and t.lemma_.isalpha()
+        and (noun_lemmas is None or t.lemma_.lower() in noun_lemmas)
+    ]
 
 
 def inanimate_candidates(sent: Span) -> list[tuple[Token, Token]]:
-    """`(verb, subject)` pairs whose subject is not a clearly animate pronoun."""
+    """`(verb, subject)` pairs of active verbs whose subject is not a clearly animate pronoun.
+
+    Passive subjects (`nsubjpass`, "the file was deleted") are left out, as in the paper.
+    """
     pairs: list[tuple[Token, Token]] = []
     for tok in sent:
         if tok.pos_ != "VERB":
             continue
-        subj = next((c for c in tok.children if c.dep_ in ("nsubj", "nsubjpass")), None)
+        subj = next((c for c in tok.children if c.dep_ == "nsubj"), None)
         if subj is None:
             continue
         if subj.pos_ == "PRON" and subj.text.lower() in PERSON_PRONOUNS:
@@ -365,11 +412,21 @@ def _record(counts: Counts, kind: str, example: str) -> None:
     counts.hits.setdefault(kind, []).append(example)
 
 
-def measure(doc: Doc, decider: HttpDecider | None, threshold: float = PRESENT) -> Counts:
-    """Count every feature in `doc`. With `decider=None` the two hybrid features stay None."""
+def measure(
+    doc: Doc,
+    decider: HttpDecider | None,
+    threshold: float = PRESENT,
+    noun_lemmas: frozenset[str] | None = None,
+) -> Counts:
+    """Count every feature in `doc`. With `decider=None` the two hybrid features stay None.
+
+    `noun_lemmas` limits denominal-verb candidates to verbs with those lemmas. Inline-code
+    placeholders marked by `parse` are left out of word counts and surprisal.
+    """
     counts = Counts(tokens=len(doc), sentences=sum(1 for _ in doc.sents))
     if decider is not None:
         counts.denominal_verbs = counts.inanimate_animate_pairs = 0
+    placeholders = doc.user_data.get("placeholders", set())
 
     for sent in doc.sents:
         binned = dep_length_bin(sent)
@@ -379,8 +436,6 @@ def measure(doc: Doc, decider: HttpDecider | None, threshold: float = PRESENT) -
             counts.dep_bin_arcs[index] += arcs
 
         for tok in sent:
-            if not (tok.is_punct or tok.is_space):
-                counts.rate_words += 1
             if tok.dep_ != "ROOT" and tok.head != tok:
                 if abs(tok.i - tok.head.i) >= LONG_DEP_ARC:
                     counts.long_dep_tokens += 1
@@ -395,6 +450,10 @@ def measure(doc: Doc, decider: HttpDecider | None, threshold: float = PRESENT) -
             if is_stacked_compound_head(tok):
                 counts.stacked_noun_compounds += 1
                 _record(counts, "stacked_compound", sent.text.strip())
+            if tok.i in placeholders:
+                continue
+            if not (tok.is_punct or tok.is_space):
+                counts.rate_words += 1
             if tok.is_alpha:
                 counts.words += 1
                 counts.syllables += count_syllables(tok.text)
@@ -407,7 +466,7 @@ def measure(doc: Doc, decider: HttpDecider | None, threshold: float = PRESENT) -
 
         if decider is None:
             continue
-        verbs = denominal_candidates(sent)
+        verbs = denominal_candidates(sent, noun_lemmas)
         pairs = inanimate_candidates(sent)
         if not verbs and not pairs:
             continue
@@ -477,6 +536,16 @@ def rates(counts: Counts, weights: Sequence[float]) -> dict[str, float | None]:
 
 def load_baseline(path: Path = BASELINE) -> dict[str, Any]:
     return json.loads(path.read_text())
+
+
+def warn_if_parser_differs(spacy_model: str, baseline: Mapping[str, Any]) -> None:
+    """Rates from two parsers are not comparable, so say so when they differ."""
+    built_with = baseline["corpus"]["spacy_model"]
+    if spacy_model != built_with:
+        print(
+            f"warning: parsing with {spacy_model}, but the baseline was built with {built_with}",
+            file=sys.stderr,
+        )
 
 
 def compare(doc_rates: Mapping[str, float | None], baseline: Mapping[str, Any]) -> dict[str, Any]:
@@ -571,8 +640,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("document", nargs="?", type=Path, default=SAMPLE)
     parser.add_argument(
         "--spacy-model",
-        default="en_core_web_sm",
-        help="spaCy model name (en_core_web_trf is more accurate, heavier)",
+        default=SPACY_MODEL,
+        help="spaCy model name; match the baseline's (en_core_web_sm is smaller, rougher)",
     )
     parser.add_argument("--baseline", type=Path, default=BASELINE, help="human baseline JSON")
     parser.add_argument(
@@ -589,9 +658,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"    python -m spacy download {args.spacy_model}"
         ) from exc
 
-    doc = nlp(strip_inline_code(strip_fenced_code(args.document.read_text())))
-    counts = measure(doc, None if args.no_decider else HttpDecider())
-    print(json.dumps(report(counts, load_baseline(args.baseline)), indent=2))
+    baseline = load_baseline(args.baseline)
+    warn_if_parser_differs(args.spacy_model, baseline)
+    doc = parse(nlp, args.document.read_text())
+    counts = measure(
+        doc,
+        None if args.no_decider else HttpDecider(),
+        noun_lemmas=frozenset(baseline["noun_lemmas"].split()),
+    )
+    print(json.dumps(report(counts, baseline), indent=2))
 
     if args.show_hits:
         for kind, examples in counts.hits.items():

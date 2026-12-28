@@ -98,6 +98,28 @@ def test_measure_asks_one_request_per_sentence(nlp: Any) -> None:
     assert counts.inanimate_animate_pairs is not None
 
 
+def test_denominal_candidates_follow_the_noun_lemma_prefilter(nlp: Any) -> None:
+    (sent,) = nlp("They cache the result and read the log.").sents
+    assert [t.text for t in m.denominal_candidates(sent, frozenset({"cache"}))] == ["cache"]
+    assert len(m.denominal_candidates(sent, None)) == 2
+
+
+def test_inanimate_candidates_skip_passive_subjects(nlp: Any) -> None:
+    (sent,) = nlp("The file was deleted.").sents
+    assert m.inanimate_candidates(sent) == []
+    (sent,) = nlp("The function swallows the error.").sents
+    assert [(v.text, s.text) for v, s in m.inanimate_candidates(sent)] == [("swallows", "function")]
+
+
+def test_inline_code_placeholders_are_not_words(nlp: Any) -> None:
+    text, starts = m.strip_inline_code("Call `load_model` before `run`.")
+    assert text == "Call code before code."
+    assert [text[s : s + 4] for s in starts] == ["code", "code"]
+    with_code = m.measure(m.parse(nlp, "Call `load_model` before `run`."), None)
+    plain = m.measure(m.parse(nlp, "Call code before code."), None)
+    assert with_code.rate_words == plain.rate_words - 2
+
+
 def test_measure_without_decider_leaves_hybrid_features_out(nlp: Any) -> None:
     counts = m.measure(nlp("The function swallows the error."), None)
     assert counts.denominal_verbs is None

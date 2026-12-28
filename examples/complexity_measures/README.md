@@ -70,14 +70,26 @@ python examples/complexity_measures/measure.py your_document.txt \
     --baseline examples/complexity_measures/baselines/design-docs.json
 ```
 
-The shipped baseline has no decider features: scoring them on the corpus takes one decider
-request per sentence (about 19,500). Pass `--decider` to `baseline.py` with a server running
-to add them.
+The shipped baseline includes the decider features, scored with
+`StrandsAgents/strands-decider-E2B-gemma4-v2-2611` on MPS: 11,955 requests, one per sentence
+with a candidate, in 54 minutes on an M4 Pro. `baseline.py` leaves them out unless you pass
+`--decider` with a server running.
 
-Its means sit near the Wikipedia lines of the paper's Figure 5: object relatives with a
-relativizer 0.40 per 1k words (paper about 0.3), stacked nouns 1.8 (about 2), dependency length
-2.26 (about 2.3). Object relatives without a relativizer come out higher, 0.84 against about
-0.35; the rule also counts gaps in intransitive clauses ("the year she left").
+The parse-only means sit near the Wikipedia lines of the paper's Figure 5: object relatives
+with a relativizer 0.40 per 1k words (paper about 0.3), stacked nouns 1.8 (about 2), dependency
+length 2.26 (about 2.3). Object relatives without a relativizer come out higher, 0.84 against
+about 0.35; the rule also counts gaps in intransitive clauses ("the year she left").
+
+The decider features are further off, so treat their comparisons with care:
+
+- **Denominal verbs:** 0.9 per 1k sentences, and 0 in 90% of articles. The paper has no
+  Wikipedia line for this feature, but its student essays sit near 40. The decider rarely says
+  yes to conventional conversions ("titled", 0.17), so a document with a few technical ones
+  ("gated", "keyed") lands many standard deviations above the mean.
+- **Inanimate subjects:** 131 per 1k sentences, against about 22 for the paper's student
+  essays. Most Wikipedia hits have a country, an organization or an event as the subject
+  ("Iraq invaded", "the IJN lacked the funding", "the war erupted"), which the candidate rule
+  lets through and the decider accepts.
 
 ## What you get
 
@@ -137,6 +149,14 @@ raised the flag, so you can judge the rules, the prompt and the threshold yourse
 - **Prompts and thresholds are illustrative.** The paper's classifier (Jev, a hosted API)
   is not this decider. Tune the `noul` instructions and the `PRESENT = 0.5` cutoff on your
   own labelled sample before trusting counts at scale.
+- **How far the inanimate-subject prompt was checked.** An earlier prompt asked whether the
+  subject was inanimate, and the decider said yes to 96 of 98 candidates in the vLLM doc
+  ("a request arrives", "batching happens"). The current prompt asks about the verb; it says
+  yes to 10 of the 98. On the 330 [MOH-X](https://github.com/RuiMao1988/Sequential-Metaphor-Identification/tree/master/data/MOH-X)
+  verb-metaphor sentences whose target verb has
+  an active non-person subject, with metaphorical use as the label, it scores precision 0.86
+  and recall 0.50, against 0.59 and 0.78 for the earlier prompt (`E2B-gemma4-v2-2611` on MPS).
+  MOH-X labels metaphor in general, not this feature exactly, so read these as a rough check.
 - **The prefilter depends on the corpus.** A verb whose lemma the baseline corpus never uses
   as a noun ("footnote" in WikiText) is not asked about, so build the baseline from the genre
   you score.

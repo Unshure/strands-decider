@@ -335,15 +335,26 @@ def denominal_question(verb: Token) -> dict[str, Any]:
 
 
 def inanimate_question(verb: Token, subj: Token) -> dict[str, Any]:
+    """Ask about the verb, not only the subject: "is the subject a thing?" is true of most
+    subjects in technical text ("the request arrives", "the value becomes zero")."""
     return {
         "type": "noul",
         "instructions": (
-            f"In this sentence, is the subject '{subj.text}' of the verb '{verb.text}' "
-            "inanimate when the verb normally expects an animate subject?"
+            f"In this sentence, the subject of the verb '{verb.text}' is '{subj.text}'. Is "
+            f"'{subj.text}' a thing, idea or piece of software doing something that the verb "
+            f"'{verb.lemma_}' normally describes only people or animals doing?"
         ),
         "criteria": {
-            "true": "the subject is a thing, concept, or place, and the verb usually takes a person, animal, or agent",
-            "false": "the subject is animate, or the verb accepts inanimate subjects without strain",
+            "true": (
+                "the subject is not a person or animal, and in everyday English this verb is used "
+                "for people or animals, as in 'the function swallows the error', 'this asymmetry "
+                "bites' or 'the budget ate our savings'"
+            ),
+            "false": (
+                "the subject is a person, animal or group of people, or the verb is ordinary for "
+                "things, as in 'the train arrives', 'the value becomes zero', 'the box contains "
+                "books' or 'the meeting happens'"
+            ),
         },
     }
 

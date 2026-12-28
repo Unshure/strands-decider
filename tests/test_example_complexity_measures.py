@@ -104,9 +104,22 @@ def test_denominal_candidates_follow_the_noun_lemma_prefilter(nlp: Any) -> None:
     assert len(m.denominal_candidates(sent, None)) == 2
 
 
-def test_inanimate_candidates_skip_passive_subjects(nlp: Any) -> None:
-    (sent,) = nlp("The file was deleted.").sents
+@pytest.mark.parametrize(
+    "sentence",
+    ["The file was deleted.", "She wrote the report.", "John Smith wrote the report."],
+)
+def test_inanimate_candidates_skip_passives_and_people(nlp: Any, sentence: str) -> None:
+    (sent,) = nlp(sentence).sents
     assert m.inanimate_candidates(sent) == []
+
+
+def test_inanimate_candidates_include_pronouns_and_code(nlp: Any) -> None:
+    doc = m.parse(nlp, "It bites. `load_model` swallows the error.")
+    subjects = [s.text for sent in doc.sents for _, s in m.inanimate_candidates(sent)]
+    assert subjects == ["It", "code"]
+
+
+def test_inanimate_candidates_include_common_nouns(nlp: Any) -> None:
     (sent,) = nlp("The function swallows the error.").sents
     assert [(v.text, s.text) for v, s in m.inanimate_candidates(sent)] == [("swallows", "function")]
 
@@ -151,6 +164,17 @@ def test_compare_signs_distance_toward_llm_direction() -> None:
     )
     stacked = result["features"]["stacked_noun_compounds_per_1k_words"]
     relativizer = result["features"]["object_relatives_with_relativizer_per_1k_words"]
-    assert stacked["z"] > 0 > relativizer["z"]
-    assert stacked["percentile"] == 100.0
-    assert result["distance_from_human"] == pytest.approx(stacked["z"])
+    assert stacked["rank_z"] > 0 > relativizer["rank_z"]
+    assert stacked["percentile"] == 87.5  # 3 below, 1 tied counted as half, of 4
+    assert result["distance_from_human"] == pytest.approx(stacked["rank_z"])
+
+
+def test_rank_z_bounds_zero_heavy_features() -> None:
+    baseline = _baseline()
+    baseline["features"] = {"denominal_verbs_per_1k_sentences": {"values": [0.0] * 9 + [5.0]}}
+    far = m.compare({"denominal_verbs_per_1k_sentences": 40.0}, baseline)["features"]
+    zero = m.compare({"denominal_verbs_per_1k_sentences": 0.0}, baseline)["features"]
+    far, zero = far["denominal_verbs_per_1k_sentences"], zero["denominal_verbs_per_1k_sentences"]
+    assert far["z"] > 20
+    assert far["rank_z"] < 2
+    assert zero["percentile"] == 45.0  # ties with nine zeros count as half, not "90th"

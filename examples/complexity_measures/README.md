@@ -15,7 +15,7 @@ local Strands Decider server a `noul` question per candidate the parse surfaces.
 | Stacked noun compounds | `compound` chains holding three or more common nouns | per 1k words |
 | Word surprisal | `9 - zipf_frequency` from [`wordfreq`](https://pypi.org/project/wordfreq/) | mean per word |
 | Denominal verbs | verbs whose lemma the human corpus uses mostly as a noun, asked yes/no by the decider | per 1k sentences |
-| Inanimate subject + animate verb | active `(verb, nsubj)` pairs asked yes/no by the decider | per 1k sentences |
+| Inanimate subject + animate verb | active verbs whose subject is a common noun, "it"/"this", inline code or a product name, asked yes/no by the decider | per 1k sentences |
 
 Inline code becomes the placeholder noun `code`, so the sentence still parses, and word counts
 skip it, as the paper's do.
@@ -92,16 +92,24 @@ with a relativizer 0.40 per 1k words (paper about 0.3), stacked nouns 1.8 (about
 length 2.26 (about 2.3). Object relatives without a relativizer come out higher, 0.84 against
 about 0.35; the rule also counts gaps in intransitive clauses ("the year she left").
 
-The decider features are further off, so treat their comparisons with care:
+**The shipped baseline's two decider features were scored with the earlier rules** (every
+non-person subject a candidate, a 0.5 denominal cutoff), and are out of date: rebuild with
+`baseline.py --decider` before comparing those two features. With the earlier rules they came
+out at 0.9 denominal verbs per 1k sentences (0 in 90% of articles) and 131 inanimate subjects
+per 1k, against about 40 and 22 for the paper's student essays. Two changes since:
 
-- **Denominal verbs:** 0.9 per 1k sentences, and 0 in 90% of articles. The paper has no
-  Wikipedia line for this feature, but its student essays sit near 40. The decider rarely says
-  yes to conventional conversions ("titled", 0.17), so a document with a few technical ones
-  ("gated", "keyed") lands many standard deviations above the mean.
-- **Inanimate subjects:** 131 per 1k sentences, against about 22 for the paper's student
-  essays. Most Wikipedia hits have a country, an organization or an event as the subject
-  ("Iraq invaded", "the IJN lacked the funding", "the war erupted"), which the candidate rule
-  lets through and the decider accepts.
+- **Denominal cutoff 0.2 (`DENOMINAL_PRESENT`).** The decider ranks denominal uses sensibly
+  but scores them low. On 407 WikiText verb uses inside the prefilter, labelled positive from
+  Clark & Clark's denominal verbs ([Noun2Verb data](https://github.com/jadeleiyu/noun2verb))
+  and negative from NOMLEX nouns made from the same-spelled verb ("an attack"), 0.5 finds 3 of
+  257 denominal uses; 0.2 finds 47% at 77% precision. A rewritten prompt that named the noun
+  did worse (ROC AUC 0.51 against 0.67), so the prompt is unchanged.
+- **Inanimate candidates.** Named people, organizations, places and events are no longer
+  asked about ("Iraq invaded"). Common nouns, "it"/"this"-type pronouns, inline code and
+  untagged or product names ("vLLM knows") still are.
+
+On a 10-article `--sample`, the two changes move denominal verbs from 1.8 to 100 per 1k
+sentences and inanimate subjects from 146 to 83.
 
 ## What you get
 
@@ -121,10 +129,11 @@ Parse-only output for `sample.txt`, trimmed:
   },
   "human_comparison": {
     "stacked_noun_compounds_per_1k_words": {
-      "value": 26.087, "human_mean": 1.839, "human_sd": 1.588, "z": 15.27, "percentile": 100.0
+      "value": 26.087, "human_mean": 1.839, "human_sd": 1.588, "z": 15.27, "percentile": 100.0,
+      "rank_z": 2.64
     }
   },
-  "distance_from_human": 4.07,
+  "distance_from_human": 0.42,
   "short_document": true,
   "flesch_reading_ease": 8.63,
   "reading_load": 26.6,
@@ -136,8 +145,11 @@ Parse-only output for `sample.txt`, trimmed:
 - **Totals** (not shown) count absolute hits — shorter docs with the same density finish lower.
 - **Rates** are the paper's densities, comparable across documents of any length.
 - **`human_comparison`** places each rate in the human corpus: `z` is standard deviations from
-  the human mean, `percentile` the share of human documents at or below it.
-- **`distance_from_human`** averages the `z` values, signed so that positive is the direction
+  the human mean, `percentile` the share of human documents below it (ties count half), and
+  `rank_z` that percentile in standard-normal units, which stays within about ±2.65 for 121
+  documents. Where most human documents score 0, as for denominal verbs, `z` can run past 10
+  while `rank_z` cannot.
+- **`distance_from_human`** averages the `rank_z` values, signed so that positive is the direction
   the paper finds LLM text moves (fewer object relatives *with* a relativizer, more of
   everything else). 0 is a typical human document.
 - **`short_document`** is true under 200 words, where a few hits swing every rate.

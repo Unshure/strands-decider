@@ -23,8 +23,9 @@ Hybrid (parse surfaces candidates, decider judges them):
 
 - **Denominal verbs.** Every verb whose lemma the human corpus uses mostly as a noun is asked
   yes/no.
-- **Inanimate subject with animate verb.** Every active `(verb, nsubj)` pair with a non-person
-  pronoun or a noun subject is asked yes/no. Clear person pronouns are skipped.
+- **Inanimate subject with animate verb.** Every active verb whose subject is a common noun,
+  a pronoun such as "it" or "this", inline code, or a product name is asked yes/no. Named
+  people, organizations, places and events are skipped.
 
 Inline-code spans become the placeholder `code`, which the parse sees but word counts skip.
 
@@ -73,6 +74,12 @@ except ImportError:
 
 PRESENT = 0.5
 """A `noul` score at or above this counts as a positive hit. Tune on your data."""
+
+DENOMINAL_PRESENT = 0.2
+"""The denominal question's cutoff. The decider ranks denominal uses sensibly but scores them
+low: on 407 WikiText verb uses inside the prefilter, labelled from Clark & Clark's denominal
+verbs and NOMLEX's verb-first nouns, 0.5 finds 3 of 257 denominal uses and 0.2 finds 47% at
+77% precision (`E2B-gemma4-v2-2611`)."""
 
 BASELINE = Path(__file__).with_name("baselines") / "wikitext103.json"
 """Human reference: per-document rates and dependency-length bin weights (`baseline.py`)."""
@@ -141,11 +148,8 @@ def parse(nlp: Any, text: str) -> Doc:
     return mark_placeholders(nlp(clean), starts)
 
 
-PERSON_PRONOUNS = frozenset(
-    "i me my mine we us our ours you your yours he him his she her hers they them their theirs "
-    "who whom whose".split()
-)
-"""Clearly animate pronouns, skipped before asking the decider about animacy."""
+INANIMATE_PRONOUNS = frozenset({"it", "this", "that", "these", "those", "which"})
+"""Pronoun subjects that can stand for a thing, so the decider is asked about them."""
 
 WH_TAGS = frozenset({"WDT", "WP", "WP$", "WRB"})
 """Penn tags of relativizers: that/which, who/whom, whose, where/when/why."""
@@ -299,10 +303,16 @@ def denominal_candidates(sent: Span, noun_lemmas: frozenset[str] | None) -> list
 
 
 def inanimate_candidates(sent: Span) -> list[tuple[Token, Token]]:
-    """`(verb, subject)` pairs of active verbs whose subject is not a clearly animate pronoun.
+    """`(verb, subject)` pairs of active verbs whose subject could be inanimate.
 
-    Passive subjects (`nsubjpass`, "the file was deleted") are left out, as in the paper.
+    The paper asks about subjects that are "an inanimate noun, a pronoun such as it or this,
+    or a code span". Here that is a common noun, one of `INANIMATE_PRONOUNS`, an inline-code
+    placeholder, or a proper noun tagged as a product or not tagged at all ("vLLM knows").
+    Named people, organizations, places and events are left out: "Iraq invaded" and "the
+    Guardian noted" are ordinary metonymy, which this example chooses not to count. Passive
+    subjects ("the file was deleted") are left out, as in the paper.
     """
+    placeholders = sent.doc.user_data.get("placeholders", set())
     pairs: list[tuple[Token, Token]] = []
     for tok in sent:
         if tok.pos_ != "VERB":
@@ -310,9 +320,13 @@ def inanimate_candidates(sent: Span) -> list[tuple[Token, Token]]:
         subj = next((c for c in tok.children if c.dep_ == "nsubj"), None)
         if subj is None:
             continue
-        if subj.pos_ == "PRON" and subj.text.lower() in PERSON_PRONOUNS:
-            continue
-        pairs.append((tok, subj))
+        if (
+            subj.pos_ == "NOUN"
+            or subj.lower_ in INANIMATE_PRONOUNS
+            or subj.i in placeholders
+            or (subj.pos_ == "PROPN" and subj.ent_type_ in ("", "PRODUCT"))
+        ):
+            pairs.append((tok, subj))
     return pairs
 
 
@@ -427,6 +441,7 @@ def measure(
     doc: Doc,
     decider: HttpDecider | None,
     threshold: float = PRESENT,
+    denominal_threshold: float = DENOMINAL_PRESENT,
     noun_lemmas: frozenset[str] | None = None,
 ) -> Counts:
     """Count every feature in `doc`. With `decider=None` the two hybrid features stay None.
@@ -490,7 +505,7 @@ def measure(
 
         answers = decider.ask(sent.text, questions)
         for i, v in enumerate(verbs):
-            if answers[f"den:{i}"]["noul"] >= threshold:
+            if answers[f"den:{i}"]["noul"] >= denominal_threshold:
                 _record(counts, "denominal", f"{v.text!r} in: {sent.text.strip()}")
         for i, (v, s) in enumerate(pairs):
             if answers[f"ani:{i}"]["noul"] >= threshold:
@@ -562,10 +577,12 @@ def warn_if_parser_differs(spacy_model: str, baseline: Mapping[str, Any]) -> Non
 def compare(doc_rates: Mapping[str, float | None], baseline: Mapping[str, Any]) -> dict[str, Any]:
     """Place each rate within the human documents' distribution.
 
-    `z` is standard deviations from the human mean and `percentile` the share of human
-    documents at or below the value. `distance_from_human` averages `z` signed so that a
-    positive value means the LLM-like direction (`LLM_DIRECTION`), over every rate both sides
-    have.
+    `z` is standard deviations from the human mean. `percentile` is the share of human
+    documents below the value, counting ties as half. `rank_z` turns that rank into standard
+    normal units, so it stays within about ±2.65 for 121 documents: a feature where most human
+    documents score 0 cannot swamp the rest the way its `z` can. `distance_from_human` averages
+    `rank_z`, signed so that positive is the LLM-like direction (`LLM_DIRECTION`), over every
+    rate both sides have.
     """
     features: dict[str, dict[str, float]] = {}
     for name in LLM_DIRECTION:
@@ -575,14 +592,17 @@ def compare(doc_rates: Mapping[str, float | None], baseline: Mapping[str, Any]) 
             continue
         values = human["values"]
         mean, sd = statistics.fmean(values), statistics.stdev(values)
+        below = bisect.bisect_left(values, value)
+        rank = below + (bisect.bisect_right(values, value) - below) / 2
         features[name] = {
             "value": value,
             "human_mean": round(mean, 3),
             "human_sd": round(sd, 3),
             "z": round((value - mean) / sd, 2) if sd else 0.0,
-            "percentile": round(100 * bisect.bisect_right(values, value) / len(values), 1),
+            "percentile": round(100 * rank / len(values), 1),
+            "rank_z": round(statistics.NormalDist().inv_cdf((rank + 0.5) / (len(values) + 1)), 2),
         }
-    signed = [LLM_DIRECTION[name] * f["z"] for name, f in features.items()]
+    signed = [LLM_DIRECTION[name] * f["rank_z"] for name, f in features.items()]
     return {
         "features": features,
         "distance_from_human": round(statistics.fmean(signed), 2) if signed else None,

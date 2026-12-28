@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import re
 import sys
 import urllib.request
@@ -43,6 +44,9 @@ from measure import (
     strip_fenced_code,
     strip_inline_code,
 )
+
+SAMPLE_SEED = 0
+"""`--sample` always draws the same documents, so two prompt versions see the same text."""
 
 WIKITEXT = (
     "https://huggingface.co/datasets/Salesforce/wikitext/resolve/main/"
@@ -103,7 +107,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=BASELINE)
     parser.add_argument("--spacy-model", default=SPACY_MODEL)
     parser.add_argument("--decider", action="store_true", help="also score the decider features")
+    parser.add_argument(
+        "--sample",
+        type=int,
+        metavar="N",
+        help="score N random documents (fixed seed) for a quick check; the bin weights and the "
+        "noun-lemma prefilter still come from every document",
+    )
     args = parser.parse_args(argv)
+    if args.sample and args.out == BASELINE:
+        raise SystemExit("--sample needs --out, so it does not replace the full baseline")
 
     raw = [p.read_text() for p in args.documents] if args.documents else wikitext_articles()
     prepared = [strip_inline_code(strip_fenced_code(text)) for text in raw]
@@ -115,15 +128,17 @@ def main(argv: list[str] | None = None) -> int:
     ]
     noun_lemmas = noun_dominant_lemmas(docs)
     prefilter = frozenset(noun_lemmas)
+    kept = [(doc, c) for doc in docs if (c := measure(doc, None)).rate_words >= MIN_WORDS]
+    arcs = [sum(c.dep_bin_arcs[i] for _, c in kept) for i in range(len(DEP_LENGTH_BINS))]
+    weights = [round(a / sum(arcs), 4) for a in arcs]
+
+    total = len(kept)
+    if args.sample:
+        kept = random.Random(SAMPLE_SEED).sample(kept, min(args.sample, total))
     decider = HttpDecider() if args.decider else None
     counts = [
-        c
-        for c in (measure(doc, decider, noun_lemmas=prefilter) for doc in docs)
-        if c.rate_words >= MIN_WORDS
+        c if decider is None else measure(doc, decider, noun_lemmas=prefilter) for doc, c in kept
     ]
-
-    arcs = [sum(c.dep_bin_arcs[i] for c in counts) for i in range(len(DEP_LENGTH_BINS))]
-    weights = [round(a / sum(arcs), 4) for a in arcs]
     per_doc = [rates(c, weights) for c in counts]
     features = {
         name: {"values": sorted(v for d in per_doc if (v := d[name]) is not None)}
@@ -135,6 +150,7 @@ def main(argv: list[str] | None = None) -> int:
         "corpus": {
             "name": args.name,
             "documents": len(counts),
+            "sampled_from": total if args.sample else None,
             "words": sum(c.rate_words for c in counts),
             "sentences": sum(c.sentences for c in counts),
             "spacy_model": args.spacy_model,

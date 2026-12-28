@@ -75,6 +75,18 @@ The shipped baseline includes the decider features, scored with
 with a candidate, in 54 minutes on an M4 Pro. `baseline.py` leaves them out unless you pass
 `--decider` with a server running.
 
+To try a prompt change without the full run, score a fixed random subset:
+
+```bash
+python examples/complexity_measures/baseline.py --decider --sample 10 --out /tmp/sample10.json
+```
+
+The sample is the same on every run, so two prompt versions are compared on the same text,
+and the bin weights and noun-lemma prefilter still come from the whole corpus. Ten articles
+(1,864 sentences) took 6 minutes on an M4 Pro, about 80 seconds of it parsing the corpus. Expect
+the sample's means to differ from the full run's: inanimate subjects came out 146 per 1k
+sentences against 131, and the rarer features move more.
+
 The parse-only means sit near the Wikipedia lines of the paper's Figure 5: object relatives
 with a relativizer 0.40 per 1k words (paper about 0.3), stacked nouns 1.8 (about 2), dependency
 length 2.26 (about 2.3). Object relatives without a relativizer come out higher, 0.84 against

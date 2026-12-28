@@ -44,7 +44,7 @@ are not comparable, so the scripts warn when a document's parser differs from th
 ## Run
 
 ```bash
-strands-decider serve StrandsAgents/strands-decider-E2B-gemma4-v2-2611 --port 8099
+strands-decider serve StrandsAgents/strands-decider-E4B-gemma4-v2-2611 --port 8099
 python examples/complexity_measures/measure.py                       # scores sample.txt
 python examples/complexity_measures/measure.py your_document.txt --show-hits
 python examples/complexity_measures/measure.py your_document.txt --no-decider  # parse-only
@@ -92,24 +92,33 @@ with a relativizer 0.40 per 1k words (paper about 0.3), stacked nouns 1.8 (about
 length 2.26 (about 2.3). Object relatives without a relativizer come out higher, 0.84 against
 about 0.35; the rule also counts gaps in intransitive clauses ("the year she left").
 
-**The shipped baseline's two decider features were scored with the earlier rules** (every
-non-person subject a candidate, a 0.5 denominal cutoff), and are out of date: rebuild with
-`baseline.py --decider` before comparing those two features. With the earlier rules they came
-out at 0.9 denominal verbs per 1k sentences (0 in 90% of articles) and 131 inanimate subjects
-per 1k, against about 40 and 22 for the paper's student essays. Two changes since:
+**The decider is `E4B-gemma4-v2-2611`, and the shipped baseline's two decider features are
+out of date.** They were scored with E2B and earlier rules (0.9 denominal verbs and 131
+inanimate subjects per 1k sentences); rebuild with `baseline.py --decider` against an E4B
+server before comparing them. The cutoffs, checked by hand-labelling hits from the fixed
+10-article `--sample` (1,864 sentences):
 
-- **Denominal cutoff 0.2 (`DENOMINAL_PRESENT`).** The decider ranks denominal uses sensibly
-  but scores them low. On 407 WikiText verb uses inside the prefilter, labelled positive from
+| Feature | Cutoff | Hits per 1k sentences | Labelled precision | Paper's student essays |
+| --- | --- | --- | --- | --- |
+| Denominal verbs (`DENOMINAL_PRESENT`) | 0.5 | 70 | 64-68% (50 hits) | about 40 |
+| Inanimate subjects (`INANIMATE_PRESENT`) | 0.85 | 10 | 6-50% (all 18 hits) | about 22 |
+
+Precision is given as a range: the low end counts hits labelled unclear as wrong, the high end
+as right. The labels come from one reader, not trained annotators.
+
+- **Denominal verbs.** On 407 WikiText verb uses inside the prefilter, labelled positive from
   Clark & Clark's denominal verbs ([Noun2Verb data](https://github.com/jadeleiyu/noun2verb))
-  and negative from NOMLEX nouns made from the same-spelled verb ("an attack"), 0.5 finds 3 of
-  257 denominal uses; 0.2 finds 47% at 77% precision. A rewritten prompt that named the noun
-  did worse (ROC AUC 0.51 against 0.67), so the prompt is unchanged.
-- **Inanimate candidates.** Named people, organizations, places and events are no longer
-  asked about ("Iraq invaded"). Common nouns, "it"/"this"-type pronouns, inline code and
-  untagged or product names ("vLLM knows") still are.
-
-On a 10-article `--sample`, the two changes move denominal verbs from 1.8 to 100 per 1k
-sentences and inanimate subjects from 146 to 83.
+  and negative from NOMLEX nouns made from the same-spelled verb ("an attack"), E4B at 0.5 finds
+  53% of denominal uses at 72% precision. Most hits are everyday conversions ("chaired",
+  "funded", "bombed"); the wrong ones are verbs that came first ("awarded", "attacked").
+- **Inanimate subjects.** E4B separates right from wrong far better than E2B (ROC AUC 0.91
+  against 0.49 on 94 labelled candidates from Wikipedia, the vLLM doc and a dense snippet). It
+  scores the paper's kind of hit high ("this asymmetry bites" 0.98, "code refuses" 0.96, "vLLM
+  knows" 0.90). Wikipedia has few real cases, so most of its remaining hits are borderline
+  ("the sculpture suffered", "the magazine liked") or wrong ("conditions forced").
+- **Candidates.** Named people, organizations, places and events are not asked about ("Iraq
+  invaded"). Common nouns, "it"/"this"-type pronouns, inline code and untagged or product
+  names ("vLLM knows") are.
 
 ## What you get
 
@@ -171,16 +180,18 @@ raised the flag, so you can judge the rules, the prompt and the threshold yourse
   genres differ: in the paper, chat has a fifth of Wikipedia's stacked nouns. Build a baseline
   from human writing of the genre you score, from before 2023 where you can.
 - **Prompts and thresholds are illustrative.** The paper's classifier (Jev, a hosted API)
-  is not this decider. Tune the `noul` instructions and the `PRESENT = 0.5` cutoff on your
-  own labelled sample before trusting counts at scale.
+  is not this decider. The cutoffs were chosen for E4B on small labelled samples; tune the
+  `noul` instructions and `INANIMATE_PRESENT` / `DENOMINAL_PRESENT` on your own labelled
+  sample, and again for any other decider model, before trusting counts at scale.
 - **How far the inanimate-subject prompt was checked.** An earlier prompt asked whether the
   subject was inanimate, and the decider said yes to 96 of 98 candidates in the vLLM doc
   ("a request arrives", "batching happens"). The current prompt asks about the verb; it says
   yes to 10 of the 98. On the 330 [MOH-X](https://github.com/RuiMao1988/Sequential-Metaphor-Identification/tree/master/data/MOH-X)
   verb-metaphor sentences whose target verb has
   an active non-person subject, with metaphorical use as the label, it scores precision 0.86
-  and recall 0.50, against 0.59 and 0.78 for the earlier prompt (`E2B-gemma4-v2-2611` on MPS).
-  MOH-X labels metaphor in general, not this feature exactly, so read these as a rough check.
+  and recall 0.50, against 0.59 and 0.78 for the earlier prompt (both with `E2B-gemma4-v2-2611`,
+  the decider before E4B). MOH-X labels metaphor in general, not this feature exactly, so read
+  these as a rough check.
 - **The prefilter depends on the corpus.** A verb whose lemma the baseline corpus never uses
   as a noun ("footnote" in WikiText) is not asked about, so build the baseline from the genre
   you score.

@@ -11,7 +11,7 @@ by less than `SAME_TOLERANCE`.
 
 Start a decider server first (same shape as the main example):
 
-    strands-decider serve StrandsAgents/strands-decider-E2B-gemma4-v2-2611 --port 8099
+    strands-decider serve StrandsAgents/strands-decider-E4B-gemma4-v2-2611 --port 8099
     python examples/complexity_measures/eval/run_eval.py
 
 `STRANDS_DECIDER_URL` overrides the endpoint.

@@ -26,7 +26,7 @@ require the two composite scores to differ by less than `SAME_TOLERANCE`
 ## Run
 
 ```bash
-strands-decider serve StrandsAgents/strands-decider-E2B-gemma4-v2-2611 --port 8099
+strands-decider serve StrandsAgents/strands-decider-E4B-gemma4-v2-2611 --port 8099
 python examples/complexity_measures/eval/run_eval.py
 ```
 

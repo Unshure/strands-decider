@@ -41,7 +41,7 @@ those comparisons in standard deviations. **Flesch Reading Ease**, **reading loa
 
 Start a server, then run the script:
 
-    strands-decider serve StrandsAgents/strands-decider-E2B-gemma4-v2-2611 --port 8099
+    strands-decider serve StrandsAgents/strands-decider-E4B-gemma4-v2-2611 --port 8099
     python examples/complexity_measures/measure.py
 
 `STRANDS_DECIDER_URL` overrides the endpoint (default http://127.0.0.1:8099).
@@ -72,14 +72,18 @@ except ImportError:
     zipf_frequency = None
 
 
-PRESENT = 0.5
-"""A `noul` score at or above this counts as a positive hit. Tune on your data."""
+INANIMATE_PRESENT = 0.85
+"""The inanimate-subject question's cutoff, for `E4B-gemma4-v2-2611`. On 94 hand-labelled
+candidates (Wikipedia, the vLLM design doc and a dense snippet), E4B separates right from wrong
+far better than E2B (ROC AUC 0.91 against 0.49), but at 0.5 it still says yes to 49 of the 62
+wrong ones; at 0.85 it keeps 10 of the 12 right ones and 4 wrong ones. The cutoff was chosen on
+those same 94, so expect it to do somewhat worse on new text."""
 
-DENOMINAL_PRESENT = 0.2
-"""The denominal question's cutoff. The decider ranks denominal uses sensibly but scores them
-low: on 407 WikiText verb uses inside the prefilter, labelled from Clark & Clark's denominal
-verbs and NOMLEX's verb-first nouns, 0.5 finds 3 of 257 denominal uses and 0.2 finds 47% at
-77% precision (`E2B-gemma4-v2-2611`)."""
+DENOMINAL_PRESENT = 0.5
+"""The denominal question's cutoff, for `E4B-gemma4-v2-2611`. On 407 WikiText verb uses inside
+the prefilter, labelled from Clark & Clark's denominal verbs and NOMLEX's verb-first nouns, 0.5
+finds 53% of the denominal uses at 72% precision. E4B ranks them no better than E2B did (ROC
+AUC 0.56 against 0.67), and E2B needed a cutoff of 0.2 for 47% at 77%."""
 
 BASELINE = Path(__file__).with_name("baselines") / "wikitext103.json"
 """Human reference: per-document rates and dependency-length bin weights (`baseline.py`)."""
@@ -399,7 +403,7 @@ class HttpDecider:
         except urllib.error.URLError as exc:
             raise SystemExit(
                 f"no server at {self.url} ({exc}). Start one with:\n"
-                "    strands-decider serve StrandsAgents/strands-decider-E2B-gemma4-v2-2611 "
+                "    strands-decider serve StrandsAgents/strands-decider-E4B-gemma4-v2-2611 "
                 "--port 8099"
             ) from exc
         return payload["answers"]
@@ -440,7 +444,7 @@ def _record(counts: Counts, kind: str, example: str) -> None:
 def measure(
     doc: Doc,
     decider: HttpDecider | None,
-    threshold: float = PRESENT,
+    inanimate_threshold: float = INANIMATE_PRESENT,
     denominal_threshold: float = DENOMINAL_PRESENT,
     noun_lemmas: frozenset[str] | None = None,
 ) -> Counts:
@@ -508,7 +512,7 @@ def measure(
             if answers[f"den:{i}"]["noul"] >= denominal_threshold:
                 _record(counts, "denominal", f"{v.text!r} in: {sent.text.strip()}")
         for i, (v, s) in enumerate(pairs):
-            if answers[f"ani:{i}"]["noul"] >= threshold:
+            if answers[f"ani:{i}"]["noul"] >= inanimate_threshold:
                 _record(
                     counts, "inanimate_animate", f"{s.text!r} / {v.text!r} in: {sent.text.strip()}"
                 )

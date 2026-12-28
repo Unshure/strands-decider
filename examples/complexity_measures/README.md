@@ -71,9 +71,9 @@ python examples/complexity_measures/measure.py your_document.txt \
 ```
 
 The shipped baseline includes the decider features, scored with
-`StrandsAgents/strands-decider-E2B-gemma4-v2-2611` on MPS: 11,955 requests, one per sentence
-with a candidate, in 54 minutes on an M4 Pro. `baseline.py` leaves them out unless you pass
-`--decider` with a server running.
+`StrandsAgents/strands-decider-E4B-gemma4-v2-2611` on MPS: one request per sentence with a
+candidate. `baseline.py` leaves them out unless you pass `--decider` with a server running.
+An earlier E2B run of the same corpus took 54 minutes on an M4 Pro; E4B is slower.
 
 To try a prompt change without the full run, score a fixed random subset:
 
@@ -84,24 +84,25 @@ python examples/complexity_measures/baseline.py --decider --sample 10 --out /tmp
 The sample is the same on every run, so two prompt versions are compared on the same text,
 and the bin weights and noun-lemma prefilter still come from the whole corpus. Ten articles
 (1,864 sentences) took 6 minutes on an M4 Pro, about 80 seconds of it parsing the corpus. Expect
-the sample's means to differ from the full run's: inanimate subjects came out 146 per 1k
-sentences against 131, and the rarer features move more.
+the sample's means to differ from the full run's, most for the rarer features: with E4B,
+inanimate subjects came out 9.7 per 1k sentences on the sample against 14.0 on the full corpus.
 
 The parse-only means sit near the Wikipedia lines of the paper's Figure 5: object relatives
 with a relativizer 0.40 per 1k words (paper about 0.3), stacked nouns 1.8 (about 2), dependency
 length 2.26 (about 2.3). Object relatives without a relativizer come out higher, 0.84 against
 about 0.35; the rule also counts gaps in intransitive clauses ("the year she left").
 
-**The decider is `E4B-gemma4-v2-2611`, and the shipped baseline's two decider features are
-out of date.** They were scored with E2B and earlier rules (0.9 denominal verbs and 131
-inanimate subjects per 1k sentences); rebuild with `baseline.py --decider` against an E4B
-server before comparing them. The cutoffs, checked by hand-labelling hits from the fixed
-10-article `--sample` (1,864 sentences):
+**The decider features use `E4B-gemma4-v2-2611`.** The cutoffs were checked by hand-labelling
+hits from the fixed 10-article `--sample` (1,864 sentences); the full baseline's means are in
+the last columns:
 
-| Feature | Cutoff | Hits per 1k sentences | Labelled precision | Paper's student essays |
+| Feature | Cutoff | Sample: labelled precision | Baseline mean, per 1k sentences | Paper's student essays |
 | --- | --- | --- | --- | --- |
-| Denominal verbs (`DENOMINAL_PRESENT`) | 0.5 | 70 | 64-68% (50 hits) | about 40 |
-| Inanimate subjects (`INANIMATE_PRESENT`) | 0.85 | 10 | 6-50% (all 18 hits) | about 22 |
+| Denominal verbs (`DENOMINAL_PRESENT`) | 0.5 | 64-68% (50 hits) | 75.7 (4 of 121 articles at 0) | about 40 |
+| Inanimate subjects (`INANIMATE_PRESENT`) | 0.85 | 6-50% (all 18 hits) | 14.0 (35 of 121 at 0) | about 22 |
+
+The paper has no Wikipedia line for these two features, so the essay figures are the nearest
+human reference, from a different genre.
 
 Precision is given as a range: the low end counts hits labelled unclear as wrong, the high end
 as right. The labels come from one reader, not trained annotators.

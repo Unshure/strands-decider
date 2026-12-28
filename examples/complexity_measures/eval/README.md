@@ -30,6 +30,9 @@ strands-decider serve StrandsAgents/strands-decider-E2B-gemma4-v2-2611 --port 80
 python examples/complexity_measures/eval/run_eval.py
 ```
 
+`--score distance_from_human` ranks the pair by distance from the human baseline instead of
+`overall_difficulty`. `--no-decider` runs parse-only, without a server.
+
 Exits `0` if every pair's prediction matches the label, non-zero otherwise. The JSON
 output names which pair disagreed and what the two scores were, so you can see whether
 a tweak to weights, prompts, or thresholds helped or hurt.

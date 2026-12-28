@@ -9,10 +9,13 @@ question per candidate the parse surfaces.
 
 Deterministic (parse-only):
 
-- **Dependency length.** Mean `|token.i - token.head.i|` across non-root tokens.
-- **Object relative clauses.** `relcl` verbs whose own subject is not the antecedent, which
-  means the antecedent fills the clause's object slot.
-- **Stacked noun compounds.** Maximal chains of three or more nouns joined by `compound`.
+- **Dependency length.** The paper's length-standardized mean arc length (Appendix B.3):
+  sentences go into five word-count bins, and the bin means are weighted by the share of
+  arcs each bin holds in the human baseline corpus.
+- **Object relative clauses.** `relcl` clauses whose antecedent fills the object slot,
+  counted separately with a relativizer ("the book that she read") and without one ("the
+  book she read").
+- **Stacked noun compounds.** Maximal `compound` chains holding three or more common nouns.
 - **Word surprisal.** Mean `9 - zipf_frequency` from `wordfreq`, a unigram stand-in for the
   paper's trigram perplexity. A real replication wants KenLM against a matched reference.
 
@@ -24,11 +27,13 @@ Hybrid (parse surfaces candidates, decider judges them):
 
 One decider request per sentence, batching every `noul` question that sentence raises, so the
 state is read once ([designs/inference.md](../../designs/inference.md#asking-many-questions-is-nearly-free)).
+`--no-decider` skips the two hybrid features.
 
-The report has four sections: `size` (tokens/sentences/words), raw `totals` per feature, the
-per-100 / per-1k `rates` the paper reports, **Flesch Reading Ease** (higher = easier), and a
-**reading load** score — a weighted sum of absolute hits, with a per-100-words rate. Totals and
-Flesch reward shorter and syntactically simpler documents; rates alone do not.
+The report has `size`, raw `totals`, `rates` in the paper's units (per 1k words or per 1k
+sentences), `human_comparison` (each rate against the human baseline in
+`baselines/wikitext103.json`, built by `baseline.py`), and `distance_from_human`, the mean of
+those comparisons in standard deviations. **Flesch Reading Ease**, **reading load** and
+`overall_difficulty` are this example's own additions, not the paper's.
 
 Start a server, then run the script:
 
@@ -41,9 +46,11 @@ Start a server, then run the script:
 from __future__ import annotations
 
 import argparse
+import bisect
 import json
 import os
 import re
+import statistics
 import sys
 import urllib.error
 import urllib.request
@@ -63,6 +70,13 @@ except ImportError:
 
 PRESENT = 0.5
 """A `noul` score at or above this counts as a positive hit. Tune on your data."""
+
+BASELINE = Path(__file__).with_name("baselines") / "wikitext103.json"
+"""Human reference: per-document rates and dependency-length bin weights (`baseline.py`)."""
+
+MIN_WORDS = 200
+"""Below this, a handful of hits swings every rate: the baseline skips such documents, and the
+report marks them `short_document`."""
 
 _FENCED_CODE = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1[ \t]*$", re.DOTALL | re.MULTILINE)
 """A markdown fenced code block: ```…``` or ~~~…~~~, with matching fence lengths.
@@ -98,6 +112,30 @@ PERSON_PRONOUNS = frozenset(
 )
 """Clearly animate pronouns, skipped before asking the decider about animacy."""
 
+WH_TAGS = frozenset({"WDT", "WP", "WP$", "WRB"})
+"""Penn tags of relativizers: that/which, who/whom, whose, where/when/why."""
+
+DEP_LENGTH_BINS = ((1, 5), (6, 10), (11, 15), (16, 20), (21, 30))
+"""Sentence-length bins in words (punctuation not counted), from the paper's Appendix B.3.
+
+Sentences over 30 words are left out of dependency length.
+"""
+
+LLM_DIRECTION: dict[str, int] = {
+    "object_relatives_with_relativizer_per_1k_words": -1,
+    "object_relatives_without_relativizer_per_1k_words": 1,
+    "denominal_verbs_per_1k_sentences": 1,
+    "inanimate_animate_pairs_per_1k_sentences": 1,
+    "dependency_length": 1,
+    "stacked_noun_compounds_per_1k_words": 1,
+    "mean_word_surprisal": 1,
+}
+"""The direction in which the paper finds LLM text departs from human text, per rate.
+
+Models drop the optional relativizer, so fewer object relatives *with* one is the LLM-like
+direction. Surprisal is this example's unigram stand-in for the paper's n-gram measures.
+"""
+
 
 LOAD_WEIGHTS: dict[str, float] = {
     "object_relative_clauses": 2.0,
@@ -107,7 +145,7 @@ LOAD_WEIGHTS: dict[str, float] = {
     "denominal_verbs": 0.5,
     "inanimate_animate_pairs": 0.5,
 }
-"""Points of comprehension load per occurrence, roughly ordered by the paper's cost estimates.
+"""Points of comprehension load per occurrence, chosen by hand. The paper gives no weights.
 
 The absolute scale is arbitrary — tune the ratios on a few labelled pairs if accuracy matters.
 """
@@ -122,50 +160,58 @@ RARE_SURPRISAL = 5.0
 # --------------------------------------------------------------------------- deterministic
 
 
-def dep_length(sent: Span) -> tuple[float, int]:
-    """Sum of arc lengths and the number of non-root tokens in `sent`."""
-    total, edges = 0, 0
-    for tok in sent:
-        if tok.dep_ == "ROOT" or tok.head is tok:
-            continue
-        total += abs(tok.i - tok.head.i)
-        edges += 1
-    return total, edges
+def dep_length_bin(sent: Span) -> tuple[int, int, int] | None:
+    """`(bin, total arc length, arcs)` for `sent`, or None when it falls outside every bin.
 
-
-def is_object_relative(relcl_verb: Token) -> bool:
-    """True when the antecedent of this relcl fills the clause's object slot.
-
-    Heuristic: if the clause verb has its own overt subject distinct from the antecedent,
-    the antecedent must be the object. "the book [that she read]" -> ORC; "the woman [who
-    read the book]" -> SRC.
+    Lengths count words between the two ends, skipping punctuation, and arcs with a
+    punctuation end or at the root are left out, as in the paper.
     """
-    antecedent = relcl_verb.head
-    for child in relcl_verb.children:
-        if child.dep_ in ("nsubj", "nsubjpass") and child is not antecedent:
-            return True
-    return False
+    words = [t for t in sent if not (t.is_punct or t.is_space)]
+    index = next((i for i, (lo, hi) in enumerate(DEP_LENGTH_BINS) if lo <= len(words) <= hi), None)
+    if index is None:
+        return None
+    position = {t.i: k for k, t in enumerate(words)}
+    arcs = [
+        abs(position[t.i] - position[t.head.i])
+        for t in words
+        if t.dep_ != "ROOT" and t.head != t and t.head.i in position
+    ]
+    return index, sum(arcs), len(arcs)
 
 
-def count_object_relative_clauses(doc: Doc) -> int:
-    return sum(1 for tok in doc if tok.dep_ == "relcl" and is_object_relative(tok))
+def object_relative(relcl_verb: Token) -> str | None:
+    """`"with"` or `"without"` a relativizer when this `relcl` is an object relative, else None.
+
+    "the book [that she read]" -> "with"; "the book [she read]" -> "without"; "the woman
+    [who read it]", "the place [where she lives]", "the person [to whom I spoke]" and "the
+    man [whose car I fixed]" -> None. A gap in an intransitive clause ("the day [she left]")
+    still reads as "without".
+    """
+    kids = list(relcl_verb.children)
+    if not any(c.dep_ in ("nsubj", "nsubjpass") and c.tag_ not in WH_TAGS for c in kids):
+        return None
+    relativizer = next(
+        (t for t in relcl_verb.subtree if t.i < relcl_verb.i and t.tag_ in WH_TAGS), None
+    )
+    if relativizer is not None:
+        return "with" if relativizer.head == relcl_verb and relativizer.dep_ == "dobj" else None
+    return None if any(c.dep_ == "dobj" for c in kids) else "without"
 
 
-def _max_compound_depth(tok: Token) -> int:
-    kids = [c for c in tok.children if c.dep_ == "compound"]
-    return 1 + max((_max_compound_depth(c) for c in kids), default=0) if kids else 0
+def _compound_nouns(tok: Token) -> int:
+    """Common nouns in the `compound` chain under `tok`, `tok` included."""
+    own = 1 if tok.pos_ == "NOUN" else 0
+    return own + sum(_compound_nouns(c) for c in tok.children if c.dep_ == "compound")
 
 
-def count_stacked_compounds(doc: Doc) -> int:
-    """Maximal chains of three or more nouns joined by `compound`."""
-    chains = 0
-    for tok in doc:
-        if tok.dep_ == "compound":
-            continue  # not the top of its chain
-        if any(c.dep_ == "compound" for c in tok.children):
-            if 1 + _max_compound_depth(tok) >= 3:
-                chains += 1
-    return chains
+def is_stacked_compound_head(tok: Token) -> bool:
+    """True for the head of a maximal `compound` chain holding three or more common nouns.
+
+    Proper nouns are not counted, so names like "New York City" do not qualify.
+    """
+    if tok.dep_ == "compound" or not any(c.dep_ == "compound" for c in tok.children):
+        return False
+    return _compound_nouns(tok) >= 3
 
 
 def surprisal(tok: Token) -> float | None:
@@ -295,44 +341,60 @@ class Counts:
     tokens: int = 0
     sentences: int = 0
     words: int = 0  # alphabetic tokens, the denominator Flesch wants
+    rate_words: int = 0  # non-punctuation tokens, the paper's per-1k-words denominator
     syllables: int = 0
-    dep_length_total: float = 0.0
-    dep_length_edges: int = 0
+    dep_bin_lengths: list[int] = field(default_factory=lambda: [0] * len(DEP_LENGTH_BINS))
+    dep_bin_arcs: list[int] = field(default_factory=lambda: [0] * len(DEP_LENGTH_BINS))
     long_dep_tokens: int = 0
-    object_relative_clauses: int = 0
+    orc_with_relativizer: int = 0
+    orc_without_relativizer: int = 0
     stacked_noun_compounds: int = 0
     surprisal_total: float = 0.0
     surprisal_tokens: int = 0
     rare_word_tokens: int = 0
-    denominal_verbs: int = 0
-    inanimate_animate_pairs: int = 0
+    denominal_verbs: int | None = None  # None when the decider was skipped
+    inanimate_animate_pairs: int | None = None
     hits: dict[str, list[str]] = field(default_factory=dict)
+
+    @property
+    def object_relative_clauses(self) -> int:
+        return self.orc_with_relativizer + self.orc_without_relativizer
 
 
 def _record(counts: Counts, kind: str, example: str) -> None:
     counts.hits.setdefault(kind, []).append(example)
 
 
-def measure(doc: Doc, decider: HttpDecider, threshold: float = PRESENT) -> Counts:
-    counts = Counts(tokens=sum(1 for _ in doc), sentences=sum(1 for _ in doc.sents))
+def measure(doc: Doc, decider: HttpDecider | None, threshold: float = PRESENT) -> Counts:
+    """Count every feature in `doc`. With `decider=None` the two hybrid features stay None."""
+    counts = Counts(tokens=len(doc), sentences=sum(1 for _ in doc.sents))
+    if decider is not None:
+        counts.denominal_verbs = counts.inanimate_animate_pairs = 0
 
     for sent in doc.sents:
-        total, edges = dep_length(sent)
-        counts.dep_length_total += total
-        counts.dep_length_edges += edges
+        binned = dep_length_bin(sent)
+        if binned is not None:
+            index, total, arcs = binned
+            counts.dep_bin_lengths[index] += total
+            counts.dep_bin_arcs[index] += arcs
 
         for tok in sent:
-            if tok.dep_ != "ROOT" and tok.head is not tok:
+            if not (tok.is_punct or tok.is_space):
+                counts.rate_words += 1
+            if tok.dep_ != "ROOT" and tok.head != tok:
                 if abs(tok.i - tok.head.i) >= LONG_DEP_ARC:
                     counts.long_dep_tokens += 1
-            if tok.dep_ == "relcl" and is_object_relative(tok):
-                _record(counts, "object_relative", sent.text.strip())
-        for tok in sent:
-            if tok.dep_ != "compound" and any(c.dep_ == "compound" for c in tok.children):
-                if 1 + _max_compound_depth(tok) >= 3:
-                    _record(counts, "stacked_compound", sent.text.strip())
-
-        for tok in sent:
+            if tok.dep_ == "relcl":
+                kind = object_relative(tok)
+                if kind == "with":
+                    counts.orc_with_relativizer += 1
+                elif kind == "without":
+                    counts.orc_without_relativizer += 1
+                if kind is not None:
+                    _record(counts, f"object_relative_{kind}", sent.text.strip())
+            if is_stacked_compound_head(tok):
+                counts.stacked_noun_compounds += 1
+                _record(counts, "stacked_compound", sent.text.strip())
             if tok.is_alpha:
                 counts.words += 1
                 counts.syllables += count_syllables(tok.text)
@@ -343,6 +405,8 @@ def measure(doc: Doc, decider: HttpDecider, threshold: float = PRESENT) -> Count
                 if s >= RARE_SURPRISAL:
                     counts.rare_word_tokens += 1
 
+        if decider is None:
+            continue
         verbs = denominal_candidates(sent)
         pairs = inanimate_candidates(sent)
         if not verbs and not pairs:
@@ -364,16 +428,90 @@ def measure(doc: Doc, decider: HttpDecider, threshold: float = PRESENT) -> Count
                     counts, "inanimate_animate", f"{s.text!r} / {v.text!r} in: {sent.text.strip()}"
                 )
 
-    counts.object_relative_clauses = count_object_relative_clauses(doc)
-    counts.stacked_noun_compounds = count_stacked_compounds(doc)
-    counts.denominal_verbs = len(counts.hits.get("denominal", []))
-    counts.inanimate_animate_pairs = len(counts.hits.get("inanimate_animate", []))
+    if decider is not None:
+        counts.denominal_verbs = len(counts.hits.get("denominal", []))
+        counts.inanimate_animate_pairs = len(counts.hits.get("inanimate_animate", []))
     return counts
 
 
+def standardized_dependency_length(counts: Counts, weights: Sequence[float]) -> float | None:
+    """Bin means weighted by the human corpus's share of arcs per bin (paper, Appendix B.3).
+
+    Bins the document has no arcs in are left out and the remaining weights renormalized.
+    """
+    present = [i for i, arcs in enumerate(counts.dep_bin_arcs) if arcs]
+    total_weight = sum(weights[i] for i in present)
+    if not total_weight:
+        return None
+    return (
+        sum(weights[i] * counts.dep_bin_lengths[i] / counts.dep_bin_arcs[i] for i in present)
+        / total_weight
+    )
+
+
+def rates(counts: Counts, weights: Sequence[float]) -> dict[str, float | None]:
+    """Every feature as a density in the paper's units, ready to compare across documents."""
+    per_1k_words = 1000 / max(counts.rate_words, 1)
+    per_1k_sentences = 1000 / max(counts.sentences, 1)
+    dep = standardized_dependency_length(counts, weights)
+    return {
+        "object_relatives_with_relativizer_per_1k_words": round(
+            counts.orc_with_relativizer * per_1k_words, 3
+        ),
+        "object_relatives_without_relativizer_per_1k_words": round(
+            counts.orc_without_relativizer * per_1k_words, 3
+        ),
+        "denominal_verbs_per_1k_sentences": None
+        if counts.denominal_verbs is None
+        else round(counts.denominal_verbs * per_1k_sentences, 2),
+        "inanimate_animate_pairs_per_1k_sentences": None
+        if counts.inanimate_animate_pairs is None
+        else round(counts.inanimate_animate_pairs * per_1k_sentences, 2),
+        "dependency_length": None if dep is None else round(dep, 3),
+        "stacked_noun_compounds_per_1k_words": round(
+            counts.stacked_noun_compounds * per_1k_words, 3
+        ),
+        "mean_word_surprisal": round(counts.surprisal_total / max(counts.surprisal_tokens, 1), 3),
+    }
+
+
+def load_baseline(path: Path = BASELINE) -> dict[str, Any]:
+    return json.loads(path.read_text())
+
+
+def compare(doc_rates: Mapping[str, float | None], baseline: Mapping[str, Any]) -> dict[str, Any]:
+    """Place each rate within the human documents' distribution.
+
+    `z` is standard deviations from the human mean and `percentile` the share of human
+    documents at or below the value. `distance_from_human` averages `z` signed so that a
+    positive value means the LLM-like direction (`LLM_DIRECTION`), over every rate both sides
+    have.
+    """
+    features: dict[str, dict[str, float]] = {}
+    for name in LLM_DIRECTION:
+        value = doc_rates.get(name)
+        human = baseline["features"].get(name)
+        if value is None or human is None:
+            continue
+        values = human["values"]
+        mean, sd = statistics.fmean(values), statistics.stdev(values)
+        features[name] = {
+            "value": value,
+            "human_mean": round(mean, 3),
+            "human_sd": round(sd, 3),
+            "z": round((value - mean) / sd, 2) if sd else 0.0,
+            "percentile": round(100 * bisect.bisect_right(values, value) / len(values), 1),
+        }
+    signed = [LLM_DIRECTION[name] * f["z"] for name, f in features.items()]
+    return {
+        "features": features,
+        "distance_from_human": round(statistics.fmean(signed), 2) if signed else None,
+    }
+
+
 def reading_load(counts: Counts) -> float:
-    """Weighted sum of per-feature hits. Larger = more total comprehension work."""
-    return sum(LOAD_WEIGHTS[name] * getattr(counts, name) for name in LOAD_WEIGHTS)
+    """Weighted sum of per-feature hits. Features the run skipped count as zero."""
+    return sum(LOAD_WEIGHTS[name] * (getattr(counts, name) or 0) for name in LOAD_WEIGHTS)
 
 
 def overall_difficulty(flesch: float, load_per_100_words: float) -> float:
@@ -388,53 +526,37 @@ def overall_difficulty(flesch: float, load_per_100_words: float) -> float:
     return (flesch_part + load_part) / 2.0
 
 
-def report(counts: Counts) -> dict[str, Any]:
-    tokens = max(counts.tokens, 1)
-    sentences = max(counts.sentences, 1)
-    edges = max(counts.dep_length_edges, 1)
-    surp_tokens = max(counts.surprisal_tokens, 1)
+def report(counts: Counts, baseline: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    baseline = baseline if baseline is not None else load_baseline()
+    doc_rates = rates(counts, baseline["dependency_length_bin_weights"])
     words = max(counts.words, 1)
     load = reading_load(counts)
+    flesch = flesch_reading_ease(counts.words, counts.sentences, counts.syllables)
+    comparison = compare(doc_rates, baseline)
     return {
         "size": {
             "tokens": counts.tokens,
             "sentences": counts.sentences,
-            "words": counts.words,
+            "words": counts.rate_words,
         },
         "totals": {
-            "object_relative_clauses": counts.object_relative_clauses,
+            "object_relatives_with_relativizer": counts.orc_with_relativizer,
+            "object_relatives_without_relativizer": counts.orc_without_relativizer,
             "stacked_noun_compounds": counts.stacked_noun_compounds,
             "long_dep_tokens": counts.long_dep_tokens,
             "rare_word_tokens": counts.rare_word_tokens,
             "denominal_verbs": counts.denominal_verbs,
             "inanimate_animate_pairs": counts.inanimate_animate_pairs,
         },
-        "rates": {
-            "mean_dependency_length": round(counts.dep_length_total / edges, 3),
-            "mean_word_surprisal": round(counts.surprisal_total / surp_tokens, 3),
-            "object_relative_clauses_per_100_sentences": round(
-                100 * counts.object_relative_clauses / sentences, 2
-            ),
-            "stacked_noun_compounds_per_1k_tokens": round(
-                1000 * counts.stacked_noun_compounds / tokens, 2
-            ),
-            "denominal_verbs_per_1k_tokens": round(1000 * counts.denominal_verbs / tokens, 2),
-            "inanimate_animate_pairs_per_100_sentences": round(
-                100 * counts.inanimate_animate_pairs / sentences, 2
-            ),
-        },
-        "flesch_reading_ease": round(
-            flesch_reading_ease(counts.words, counts.sentences, counts.syllables), 2
-        ),
+        "rates": doc_rates,
+        "human_baseline": baseline["corpus"],
+        "human_comparison": comparison["features"],
+        "distance_from_human": comparison["distance_from_human"],
+        "short_document": counts.rate_words < MIN_WORDS,
+        "flesch_reading_ease": round(flesch, 2),
         "reading_load": round(load, 2),
         "reading_load_per_100_words": round(100 * load / words, 2),
-        "overall_difficulty": round(
-            overall_difficulty(
-                flesch_reading_ease(counts.words, counts.sentences, counts.syllables),
-                100 * load / words,
-            ),
-            2,
-        ),
+        "overall_difficulty": round(overall_difficulty(flesch, 100 * load / words), 2),
     }
 
 
@@ -452,6 +574,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         default="en_core_web_sm",
         help="spaCy model name (en_core_web_trf is more accurate, heavier)",
     )
+    parser.add_argument("--baseline", type=Path, default=BASELINE, help="human baseline JSON")
+    parser.add_argument(
+        "--no-decider", action="store_true", help="skip the two decider-judged features"
+    )
     parser.add_argument("--show-hits", action="store_true", help="print each flagged sentence")
     args = parser.parse_args(argv)
 
@@ -464,8 +590,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         ) from exc
 
     doc = nlp(strip_inline_code(strip_fenced_code(args.document.read_text())))
-    counts = measure(doc, HttpDecider())
-    print(json.dumps(report(counts), indent=2))
+    counts = measure(doc, None if args.no_decider else HttpDecider())
+    print(json.dumps(report(counts, load_baseline(args.baseline)), indent=2))
 
     if args.show_hits:
         for kind, examples in counts.hits.items():

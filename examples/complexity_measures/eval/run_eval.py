@@ -37,22 +37,22 @@ from measure import (  # noqa: E402
     strip_inline_code,
 )
 
-SAME_TOLERANCE = 0.15
-"""`overall_difficulty` points. Scores closer than this count as a `same` verdict.
+SAME_TOLERANCE = {"overall_difficulty": 0.15, "distance_from_human": 0.1}
+"""Scores closer than this count as a `same` verdict.
 
 `overall_difficulty` lives on a 0-10 scale, so 0.15 is ~1.5 % of range — tight enough to
 register the hand-rewrite gap in the vllm-inference-flow pair (0.27 points) without
-flipping on round-off.
+flipping on round-off. `distance_from_human` is in standard deviations of the human corpus.
 """
 
 
-def predict(score_a: float, score_b: float) -> str:
-    if abs(score_a - score_b) < SAME_TOLERANCE:
+def predict(score_a: float, score_b: float, tolerance: float) -> str:
+    if abs(score_a - score_b) < tolerance:
         return "same"
     return "a" if score_a > score_b else "b"
 
 
-def score(nlp, decider: HttpDecider, path: Path) -> dict:
+def score(nlp, decider: HttpDecider | None, path: Path) -> dict:
     doc = nlp(strip_inline_code(strip_fenced_code(path.read_text())))
     return report(measure(doc, decider))
 
@@ -61,6 +61,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--dataset", type=Path, default=HERE / "dataset.jsonl")
     parser.add_argument("--spacy-model", default="en_core_web_sm")
+    parser.add_argument("--score", choices=sorted(SAME_TOLERANCE), default="overall_difficulty")
+    parser.add_argument(
+        "--no-decider", action="store_true", help="skip the two decider-judged features"
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -71,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
             f"    python -m spacy download {args.spacy_model}"
         ) from exc
 
-    decider = HttpDecider()
+    decider = None if args.no_decider else HttpDecider()
     pairs = [json.loads(line) for line in args.dataset.read_text().splitlines() if line.strip()]
 
     rows: list[dict] = []
@@ -79,7 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     for pair in pairs:
         a = score(nlp, decider, (HERE / pair["a"]).resolve())
         b = score(nlp, decider, (HERE / pair["b"]).resolve())
-        guess = predict(a["overall_difficulty"], b["overall_difficulty"])
+        guess = predict(a[args.score], b[args.score], SAME_TOLERANCE[args.score])
         hit = guess == pair["harder"]
         correct += hit
         rows.append(
@@ -90,6 +94,8 @@ def main(argv: list[str] | None = None) -> int:
                 "correct": hit,
                 "a_overall": a["overall_difficulty"],
                 "b_overall": b["overall_difficulty"],
+                "a_distance_from_human": a["distance_from_human"],
+                "b_distance_from_human": b["distance_from_human"],
                 "a_reading_load": a["reading_load"],
                 "b_reading_load": b["reading_load"],
                 "a_flesch": a["flesch_reading_ease"],
@@ -100,6 +106,8 @@ def main(argv: list[str] | None = None) -> int:
     print(
         json.dumps(
             {
+                "score": args.score,
+                "decider": decider is not None,
                 "pairs": len(pairs),
                 "correct": correct,
                 "accuracy": round(correct / max(len(pairs), 1), 3),

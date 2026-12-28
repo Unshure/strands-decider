@@ -1,0 +1,134 @@
+"""Offline tests for examples/complexity_measures, on real spaCy parses and a stub decider.
+
+They pin the object-relative and noun-compound rules, the paper's dependency-length bins and
+the comparison against a human baseline. Skipped when spaCy or `en_core_web_sm` is missing.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+import pytest
+
+spacy = pytest.importorskip("spacy")
+
+from examples.complexity_measures import measure as m  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def nlp() -> Any:
+    try:
+        return spacy.load("en_core_web_sm")
+    except OSError:
+        pytest.skip("en_core_web_sm is not installed")
+
+
+class StubDecider:
+    """Says yes to every question and records each request."""
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, list[str]]] = []
+
+    def ask(self, state: str, questions: Mapping[str, dict[str, Any]]) -> dict[str, Any]:
+        self.requests.append((state, list(questions)))
+        return {key: {"type": "noul", "noul": 1.0} for key in questions}
+
+
+@pytest.mark.parametrize(
+    ("sentence", "expected"),
+    [
+        ("The woman who read the book left.", None),
+        ("The dog that chased the cat barked.", None),
+        ("The book which was written by her sold well.", None),
+        ("The book that she read was long.", "with"),
+        ("The man whom I met was kind.", "with"),
+        ("The house the contractors built is old.", "without"),
+        ("This is the bug the test missed.", "without"),
+        ("The place where she lives is quiet.", None),
+        ("The person to whom I spoke agreed.", None),
+        ("The man whose car I fixed paid me.", None),
+    ],
+)
+def test_object_relative(nlp: Any, sentence: str, expected: str | None) -> None:
+    (clause,) = [t for t in nlp(sentence) if t.dep_ == "relcl"]
+    assert m.object_relative(clause) == expected
+
+
+@pytest.mark.parametrize(
+    ("sentence", "expected"),
+    [
+        ("The cache eviction policy failed.", True),
+        ("The power pop song charted.", True),
+        ("The cache policy failed.", False),
+        ("He moved to New York City.", False),
+    ],
+)
+def test_stacked_compound_counts_common_nouns(nlp: Any, sentence: str, expected: bool) -> None:
+    assert any(m.is_stacked_compound_head(t) for t in nlp(sentence)) is expected
+
+
+def test_dependency_length_bins_skip_punctuation(nlp: Any) -> None:
+    (sent,) = nlp("The old dog slept, and the cat watched.").sents
+    index, total, arcs = m.dep_length_bin(sent)
+    assert index == 1  # 8 words: the 6-10 bin
+    assert arcs == 7  # every word but the root; punctuation arcs left out
+    assert total > 0
+
+
+def test_long_sentences_are_left_out_of_dependency_length(nlp: Any) -> None:
+    (sent,) = nlp(" ".join(["word"] * 31) + ".").sents
+    assert m.dep_length_bin(sent) is None
+
+
+def test_standardized_dependency_length_renormalizes_missing_bins() -> None:
+    counts = m.Counts()
+    counts.dep_bin_lengths = [0, 20, 0, 0, 30]
+    counts.dep_bin_arcs = [0, 10, 0, 0, 10]
+    # Bin means 2.0 and 3.0, weights 0.25 and 0.25 renormalized to halves.
+    assert m.standardized_dependency_length(counts, [0.5, 0.25, 0.0, 0.0, 0.25]) == 2.5
+
+
+def test_measure_asks_one_request_per_sentence(nlp: Any) -> None:
+    decider = StubDecider()
+    counts = m.measure(nlp("The function swallows the error. It returns."), decider)
+    assert len(decider.requests) == 2
+    assert all(any(k.startswith("den:") for k in keys) for _, keys in decider.requests)
+    assert counts.denominal_verbs == 2
+    assert counts.inanimate_animate_pairs is not None
+
+
+def test_measure_without_decider_leaves_hybrid_features_out(nlp: Any) -> None:
+    counts = m.measure(nlp("The function swallows the error."), None)
+    assert counts.denominal_verbs is None
+    report = m.report(counts, _baseline())
+    assert report["rates"]["denominal_verbs_per_1k_sentences"] is None
+    assert "denominal_verbs_per_1k_sentences" not in report["human_comparison"]
+    assert report["short_document"] is True
+
+
+def _baseline() -> dict[str, Any]:
+    return {
+        "corpus": {"name": "test"},
+        "dependency_length_bin_weights": [0.2] * 5,
+        "features": {
+            "stacked_noun_compounds_per_1k_words": {"values": [0.0, 1.0, 2.0, 3.0]},
+            "object_relatives_with_relativizer_per_1k_words": {"values": [0.0, 1.0, 2.0, 3.0]},
+        },
+    }
+
+
+def test_compare_signs_distance_toward_llm_direction() -> None:
+    # More stacked nouns than humans is LLM-like (+); fewer relativizers is LLM-like too.
+    result = m.compare(
+        {
+            "stacked_noun_compounds_per_1k_words": 3.0,
+            "object_relatives_with_relativizer_per_1k_words": 0.0,
+        },
+        _baseline(),
+    )
+    stacked = result["features"]["stacked_noun_compounds_per_1k_words"]
+    relativizer = result["features"]["object_relatives_with_relativizer_per_1k_words"]
+    assert stacked["z"] > 0 > relativizer["z"]
+    assert stacked["percentile"] == 100.0
+    assert result["distance_from_human"] == pytest.approx(stacked["z"])

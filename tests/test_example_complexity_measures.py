@@ -14,8 +14,10 @@ from typing import Any
 import pytest
 
 spacy = pytest.importorskip("spacy")
+np = pytest.importorskip("numpy")
 
 from examples.complexity_measures import measure as m  # noqa: E402
+from examples.complexity_measures import ngrams as ng  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -187,6 +189,68 @@ def test_rank_z_bounds_zero_heavy_features() -> None:
     assert zero["percentile"] == 45.0  # ties with nine zeros count as half, not "90th"
 
 
+def test_compare_leaves_word_surprisal_out_of_the_distance() -> None:
+    baseline = _baseline()
+    baseline["features"] = {
+        "mean_word_surprisal": {"values": [3.0, 3.5]},
+        "unattested_pairs_per_1k_pairs": {"values": [100.0, 200.0]},
+    }
+    result = m.compare(
+        {"mean_word_surprisal": 9.0, "unattested_pairs_per_1k_pairs": 300.0}, baseline
+    )
+    assert list(result["features"]) == ["unattested_pairs_per_1k_pairs"]
+
+
+def _toy_ngrams() -> Any:
+    texts = [
+        "The cat sat on the mat. The dog sat on the log.",
+        "A cat saw the dog. The dog saw a cat on the mat.",
+    ]
+    return ng.NgramModel.build(ng.corpus_sentences(texts), info={"source": "toy"})
+
+
+def test_ngram_probabilities_sum_to_one() -> None:
+    model = _toy_ngrams()
+    words = np.array([i for i in range(len(model.words)) if i != ng.BOS])
+    for a, b in [("<s>", "<s>"), ("the", "cat"), ("cat", "the"), ("<unk>", "dog")]:
+        history = [np.full(len(words), model.ids[w]) for w in (a, b)]
+        assert np.exp(model.log_prob(*history, words)).sum() == pytest.approx(1.0)
+
+
+def test_ngram_score_counts_unattested_pairs_and_unknown_words() -> None:
+    model = _toy_ngrams()
+    seen = model.score(ng.sentences("The cat sat on the mat."))
+    novel = model.score(ng.sentences("The mat sat on the zebra."))
+    assert (seen.pairs, seen.unattested_pairs) == (5, 0)
+    assert (novel.pairs, novel.unattested_pairs) == (5, 2)  # "mat sat", "the zebra"
+    assert novel.perplexity > seen.perplexity
+
+
+def test_ngram_model_round_trip(tmp_path: Path) -> None:
+    model = _toy_ngrams()
+    model.save(tmp_path / "toy.npz")
+    again = ng.NgramModel.load(tmp_path / "toy.npz")
+    sents = ng.sentences("A dog sat on a log.")
+    assert again.score(sents) == model.score(sents)
+    assert again.info == {"source": "toy"}
+
+
+def test_measure_scores_ngrams_around_code_placeholders(nlp: Any) -> None:
+    counts = m.measure(
+        m.parse(nlp, "The cat uses `cat_mat` on the mat."), None, ngrams=_toy_ngrams()
+    )
+    assert counts.ngram is not None
+    assert counts.ngram.pairs == 4  # the cat, cat uses, on the, the mat: none touch the code
+    assert m.rates(counts, [0.2] * 5)["unattested_pairs_per_1k_pairs"] == 250.0  # "cat uses"
+
+
+def test_ngram_reference_skips_titles_that_differ_only_by_a_disambiguator() -> None:
+    from examples.complexity_measures import baseline as b
+
+    assert b._base_title("The Hustler ( film )") == b._base_title("The Hustler")
+    assert b._base_title("Tropical Storm Josephine ( 1996 )") == "tropical storm josephine"
+
+
 @pytest.mark.usefixtures("nlp")
 def test_baseline_copies_decider_features_only_from_the_same_documents(tmp_path: Path) -> None:
     from examples.complexity_measures import baseline as b
@@ -197,7 +261,8 @@ def test_baseline_copies_decider_features_only_from_the_same_documents(tmp_path:
         path.write_text("The analysis the committee rejected was prepared by two people. " * 25 * i)
         docs.append(str(path))
     parse_only, earlier, rebuilt = (tmp_path / f"{n}.json" for n in ("a", "b", "c"))
-    sm = ["--spacy-model", "en_core_web_sm"]
+    _toy_ngrams().save(tmp_path / "toy.npz")
+    sm = ["--spacy-model", "en_core_web_sm", "--ngrams", str(tmp_path / "toy.npz")]
     b.main([*docs, *sm, "--out", str(parse_only)])
 
     # Stand in for a run with the decider: same documents, plus a decider column.
@@ -209,7 +274,9 @@ def test_baseline_copies_decider_features_only_from_the_same_documents(tmp_path:
     b.main([*docs, *sm, "--decider-from", str(earlier), "--out", str(rebuilt)])
     result = json.loads(rebuilt.read_text())
     assert result["corpus"]["decider_features"] is True
+    assert result["corpus"]["ngram_reference"] == {"file": "toy.npz", "source": "toy"}
     assert result["features"]["denominal_verbs_per_1k_sentences"] == {"values": [1.0, 2.0]}
+    assert "unattested_pairs_per_1k_pairs" in result["features"]
     assert result["features"].keys() == data["features"].keys()
 
     with pytest.raises(SystemExit, match="documents is 2, not 1"):

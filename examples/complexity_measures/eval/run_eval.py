@@ -32,7 +32,9 @@ sys.path.insert(0, str(HERE.parent))
 from measure import (  # noqa: E402
     SPACY_MODEL,
     HttpDecider,
+    NgramModel,
     load_baseline,
+    load_ngrams,
     measure,
     parse,
     report,
@@ -54,9 +56,12 @@ def predict(score_a: float, score_b: float, tolerance: float) -> str:
     return "a" if score_a > score_b else "b"
 
 
-def score(nlp, decider: HttpDecider | None, baseline: dict, path: Path) -> dict:
+def score(
+    nlp, decider: HttpDecider | None, ngrams: NgramModel | None, baseline: dict, path: Path
+) -> dict:
     doc = parse(nlp, path.read_text())
-    counts = measure(doc, decider, noun_lemmas=frozenset(baseline["noun_lemmas"].split()))
+    noun_lemmas = frozenset(baseline["noun_lemmas"].split())
+    counts = measure(doc, decider, noun_lemmas=noun_lemmas, ngrams=ngrams)
     return report(counts, baseline)
 
 
@@ -81,13 +86,14 @@ def main(argv: list[str] | None = None) -> int:
     baseline = load_baseline()
     warn_if_parser_differs(args.spacy_model, baseline)
     decider = None if args.no_decider else HttpDecider()
+    ngrams = load_ngrams(baseline)
     pairs = [json.loads(line) for line in args.dataset.read_text().splitlines() if line.strip()]
 
     rows: list[dict] = []
     correct = 0
     for pair in pairs:
-        a = score(nlp, decider, baseline, (HERE / pair["a"]).resolve())
-        b = score(nlp, decider, baseline, (HERE / pair["b"]).resolve())
+        a = score(nlp, decider, ngrams, baseline, (HERE / pair["a"]).resolve())
+        b = score(nlp, decider, ngrams, baseline, (HERE / pair["b"]).resolve())
         guess = predict(a[args.score], b[args.score], SAME_TOLERANCE[args.score])
         hit = guess == pair["harder"]
         correct += hit

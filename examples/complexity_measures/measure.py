@@ -1,11 +1,16 @@
-"""Score a text on six psycholinguistic complexity features with a local decider.
+"""Score a text on eight psycholinguistic complexity features with a local decider.
 
 **Experimental.** Written to be read. The thresholds, prompts, and prefilters are illustrative,
 not a faithful replication of the paper.
 
 The features come from Clark, Martin & Mahowald (2026), *"Why is AI-generated language so hard
-to understand?"* Four are read off a spaCy parse; two ask a Strands Decider server a `noul`
-question per candidate the parse surfaces.
+to understand?"* Four are read off a spaCy parse, two come from a trigram model of human text,
+and two ask a Strands Decider server a `noul` question per candidate the parse surfaces.
+
+N-gram (`ngrams.py`, against WikiText-103 training text):
+
+- **Unattested pairs.** Adjacent word pairs the reference never has, per 1,000 pairs.
+- **Trigram perplexity.** Modified Kneser-Ney smoothing, as in the paper's KenLM models.
 
 Deterministic (parse-only):
 
@@ -16,8 +21,8 @@ Deterministic (parse-only):
   counted separately with a relativizer ("the book that she read") and without one ("the
   book she read").
 - **Stacked noun compounds.** Maximal `compound` chains holding three or more common nouns.
-- **Word surprisal.** Mean `9 - zipf_frequency` from `wordfreq`, a unigram stand-in for the
-  paper's trigram perplexity. A real replication wants KenLM against a matched reference.
+- **Word surprisal.** Mean `9 - zipf_frequency` from `wordfreq`. Reported and used for the
+  reading load, but left out of `distance_from_human` now that the n-gram measures exist.
 
 Hybrid (parse surfaces candidates, decider judges them):
 
@@ -70,6 +75,11 @@ try:
     from wordfreq import zipf_frequency
 except ImportError:
     zipf_frequency = None
+
+try:
+    from .ngrams import NgramModel, NgramScore, sentences
+except ImportError:  # run as a script, or imported with this directory on sys.path
+    from ngrams import NgramModel, NgramScore, sentences
 
 
 INANIMATE_PRESENT = 0.5
@@ -177,12 +187,14 @@ LLM_DIRECTION: dict[str, int] = {
     "inanimate_animate_pairs_per_1k_sentences": 1,
     "dependency_length": 1,
     "stacked_noun_compounds_per_1k_words": 1,
-    "mean_word_surprisal": 1,
+    "unattested_pairs_per_1k_pairs": 1,
+    "trigram_perplexity": 1,
 }
 """The direction in which the paper finds LLM text departs from human text, per rate.
 
 Models drop the optional relativizer, so fewer object relatives *with* one is the LLM-like
-direction. Surprisal is this example's unigram stand-in for the paper's n-gram measures.
+direction. Only these rates enter `distance_from_human`; `mean_word_surprisal` is reported
+but left out.
 """
 
 
@@ -278,7 +290,7 @@ def is_stacked_compound_head(tok: Token) -> bool:
 
 
 def surprisal(tok: Token) -> float | None:
-    """A per-word stand-in for n-gram surprisal using unigram frequency."""
+    """A word's unigram surprisal, `9 - zipf_frequency`, for the reading load's rare words."""
     if zipf_frequency is None or not tok.is_alpha:
         return None
     zipf = zipf_frequency(tok.text.lower(), "en")
@@ -454,6 +466,7 @@ class Counts:
     rare_word_tokens: int = 0
     denominal_verbs: int | None = None  # None when the decider was skipped
     inanimate_animate_pairs: int | None = None
+    ngram: NgramScore | None = None  # None without an n-gram reference
     hits: dict[str, list[str]] = field(default_factory=dict)
 
     @property
@@ -471,16 +484,21 @@ def measure(
     inanimate_threshold: float = INANIMATE_PRESENT,
     denominal_threshold: float = DENOMINAL_PRESENT,
     noun_lemmas: frozenset[str] | None = None,
+    ngrams: NgramModel | None = None,
 ) -> Counts:
-    """Count every feature in `doc`. With `decider=None` the two hybrid features stay None.
+    """Count every feature in `doc`. With `decider=None` the two hybrid features stay None,
+    and with `ngrams=None` the two n-gram features do.
 
     `noun_lemmas` limits denominal-verb candidates to verbs with those lemmas. Inline-code
-    placeholders marked by `parse` are left out of word counts and surprisal.
+    placeholders marked by `parse` are left out of word counts, surprisal and n-grams.
     """
     counts = Counts(tokens=len(doc), sentences=sum(1 for _ in doc.sents))
     if decider is not None:
         counts.denominal_verbs = counts.inanimate_animate_pairs = 0
     placeholders = doc.user_data.get("placeholders", set())
+    if ngrams is not None:
+        skip = frozenset(doc[i].idx for i in placeholders)
+        counts.ngram = ngrams.score(sentences(doc.text, skip))
 
     for sent in doc.sents:
         binned = dep_length_bin(sent)
@@ -567,6 +585,9 @@ def rates(counts: Counts, weights: Sequence[float]) -> dict[str, float | None]:
     per_1k_words = 1000 / max(counts.rate_words, 1)
     per_1k_sentences = 1000 / max(counts.sentences, 1)
     dep = standardized_dependency_length(counts, weights)
+    unattested = perplexity = None
+    if counts.ngram is not None:
+        unattested, perplexity = counts.ngram.unattested_per_1k_pairs, counts.ngram.perplexity
     return {
         "object_relatives_with_relativizer_per_1k_words": round(
             counts.orc_with_relativizer * per_1k_words, 3
@@ -585,11 +606,41 @@ def rates(counts: Counts, weights: Sequence[float]) -> dict[str, float | None]:
             counts.stacked_noun_compounds * per_1k_words, 3
         ),
         "mean_word_surprisal": round(counts.surprisal_total / max(counts.surprisal_tokens, 1), 3),
+        "unattested_pairs_per_1k_pairs": _rounded(unattested, 1),
+        "trigram_perplexity": _rounded(perplexity, 1),
     }
+
+
+def _rounded(value: float | None, digits: int) -> float | None:
+    return None if value is None else round(value, digits)
 
 
 def load_baseline(path: Path = BASELINE) -> dict[str, Any]:
     return json.loads(path.read_text())
+
+
+def load_ngrams(baseline: Mapping[str, Any], baseline_path: Path = BASELINE) -> NgramModel | None:
+    """The n-gram reference the baseline was scored against, from the baseline's folder.
+
+    Returns None, after saying how to build it, when the file is not there.
+    """
+    reference = baseline["corpus"].get("ngram_reference")
+    if reference is None:
+        return None
+    path = baseline_path.with_name(reference["file"])
+    if not path.exists():
+        print(
+            f"warning: no n-gram reference at {path}, so the n-gram features are skipped. "
+            "Build it once with:\n    python examples/complexity_measures/baseline.py "
+            "--build-ngrams",
+            file=sys.stderr,
+        )
+        return None
+    model = NgramModel.load(path)
+    if model.info != {k: v for k, v in reference.items() if k != "file"}:
+        print(f"warning: {path} is not the reference the baseline used", file=sys.stderr)
+        return None
+    return model
 
 
 def warn_if_parser_differs(spacy_model: str, baseline: Mapping[str, Any]) -> None:
@@ -675,6 +726,8 @@ def report(counts: Counts, baseline: Mapping[str, Any] | None = None) -> dict[st
             "rare_word_tokens": counts.rare_word_tokens,
             "denominal_verbs": counts.denominal_verbs,
             "inanimate_animate_pairs": counts.inanimate_animate_pairs,
+            "word_pairs": None if counts.ngram is None else counts.ngram.pairs,
+            "unattested_pairs": None if counts.ngram is None else counts.ngram.unattested_pairs,
         },
         "rates": doc_rates,
         "human_baseline": baseline["corpus"],
@@ -724,6 +777,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         doc,
         None if args.no_decider else HttpDecider(),
         noun_lemmas=frozenset(baseline["noun_lemmas"].split()),
+        ngrams=load_ngrams(baseline, args.baseline),
     )
     print(json.dumps(report(counts, baseline), indent=2))
 

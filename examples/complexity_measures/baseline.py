@@ -14,8 +14,13 @@ paper standardizes dependency length with) and every document's rates, sorted, s
 `measure.py` can place a new document in the human distribution. The decider features are
 left out unless you pass `--decider`, which needs a running server and asks one request per
 sentence of the corpus. After a change to the parse features only, `--decider-from` copies the
-decider features from an earlier baseline of the same documents instead. WikiText needs
-`pyarrow`.
+decider features from an earlier baseline of the same documents instead.
+
+The n-gram features are scored against a reference built once from WikiText-103's training
+text, without the articles titled like a baseline article (`--build-ngrams`, about a minute
+after a 157 MB download). Pass `--no-ngrams` to leave them out, as for a genre with no
+reference yet.
+WikiText needs `pyarrow`.
 """
 
 from __future__ import annotations
@@ -27,6 +32,7 @@ import re
 import sys
 import urllib.request
 from collections import Counter
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -47,14 +53,33 @@ from measure import (
     strip_fenced_code,
     strip_inline_code,
 )
+from ngrams import NgramModel, corpus_sentences
 
 SAMPLE_SEED = 0
 """`--sample` always draws the same documents, so two prompt versions see the same text."""
 
-WIKITEXT = (
-    "https://huggingface.co/datasets/Salesforce/wikitext/resolve/main/"
-    "wikitext-103-raw-v1/{split}-00000-of-00001.parquet"
-)
+DECIDER_FEATURES = ("denominal_verbs_per_1k_sentences", "inanimate_animate_pairs_per_1k_sentences")
+"""The columns `--decider-from` copies."""
+
+WIKITEXT = "https://huggingface.co/datasets/Salesforce/wikitext/resolve/main/wikitext-103-raw-v1/{}"
+WIKITEXT_FILES = {
+    "test": ["test-00000-of-00001.parquet"],
+    "validation": ["validation-00000-of-00001.parquet"],
+    "train": ["train-00000-of-00002.parquet", "train-00001-of-00002.parquet"],
+}
+CACHE = Path.home() / ".cache" / "strands-decider" / "wikitext"
+"""Downloaded WikiText files. Each 157 MB training file is fetched once, when first needed."""
+
+NGRAMS = BASELINE.with_name("wikitext103-ngrams.npz")
+"""The n-gram reference the WikiText baseline is scored against, made by `--build-ngrams`."""
+
+NGRAM_WORDS = 20_000_000
+"""Words of WikiText-103 training text in the n-gram reference (`build_ngrams`).
+
+A bigger reference leaves fewer pairs unattested: on the baseline articles, about 410 per 1k
+pairs against 0.5M words, 310 against 2M, 205 against 8M and 153 against 20M. The paper does
+not give its reference size.
+"""
 
 _TITLE = re.compile(r" = [^=].*[^=] = \n")
 _HEADING = re.compile(r" (= )+.*( =)+ \n")
@@ -65,28 +90,78 @@ _DETOKENIZE = [
 ]
 
 
-def wikitext_articles() -> list[str]:
-    import io
-
+def _wikitext_lines(split: str) -> Iterator[str]:
     import pyarrow.parquet as pq
 
-    articles: list[str] = []
-    for split in ("test", "validation"):
-        with urllib.request.urlopen(WIKITEXT.format(split=split), timeout=120) as response:
-            lines = pq.read_table(io.BytesIO(response.read())).column("text").to_pylist()
-        current: list[str] = []
-        for line in lines:
+    for name in WIKITEXT_FILES[split]:
+        path = CACHE / name
+        if not path.exists():
+            CACHE.mkdir(parents=True, exist_ok=True)
+            partial = path.with_suffix(".part")
+            urllib.request.urlretrieve(WIKITEXT.format(name), partial)
+            partial.rename(path)
+        for batch in pq.ParquetFile(path).iter_batches(batch_size=5000, columns=["text"]):
+            yield from batch.column(0).to_pylist()
+
+
+def wikitext_pages(splits: Sequence[str]) -> Iterator[tuple[str, str]]:
+    """`(title, text)` of each WikiText-103 article in `splits`, headings dropped and spacing
+    restored."""
+    for split in splits:
+        title, current = "", []
+        for line in _wikitext_lines(split):
             if _TITLE.fullmatch(line):
                 if current:
-                    articles.append("".join(current))
-                current = []
+                    yield title, "".join(current)
+                title, current = line.strip(" =\n"), []
             elif line.strip() and not _HEADING.fullmatch(line):
                 for pattern, repl in _DETOKENIZE:
                     line = pattern.sub(repl, line)
                 current.append(line.strip() + "\n")
         if current:
-            articles.append("".join(current))
-    return articles
+            yield title, "".join(current)
+
+
+def wikitext_articles() -> list[str]:
+    """The test and validation articles the baseline scores."""
+    return [text for _, text in wikitext_pages(("test", "validation"))]
+
+
+def _base_title(title: str) -> str:
+    """`The Hustler ( film )` -> `the hustler`."""
+    return re.sub(r"\s*\(.*\)\s*$", "", title).strip().lower()
+
+
+def build_ngrams(path: Path, max_words: int) -> NgramModel:
+    """Count WikiText-103 training articles in order until `max_words` words; save the model.
+
+    Training articles titled like a baseline article, ignoring a disambiguator in brackets, are
+    skipped. The training split repeats one baseline article, "The Hustler ( film )": scored
+    against a reference that held it, that article had no unattested pairs at all. Two more
+    share a name only ("Tropical Storm Josephine ( 1996 )" against "( 2008 )").
+    """
+    held_out = {_base_title(title) for title, _ in wikitext_pages(("test", "validation"))}
+    seen: dict[str, Any] = {"articles": 0, "words": 0, "skipped": []}
+
+    def texts() -> Iterator[str]:
+        for title, text in wikitext_pages(("train",)):
+            if _base_title(title) in held_out:
+                seen["skipped"].append(title)
+                continue
+            seen["articles"] += 1
+            seen["words"] += len(text.split())
+            yield text
+            if seen["words"] >= max_words:
+                return
+
+    model = NgramModel.build(corpus_sentences(texts()))
+    model.info = {
+        "source": "WikiText-103 train (Wikipedia, 2016), in order, skipping baseline titles",
+        **seen,
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    model.save(path)
+    return model
 
 
 def noun_dominant_lemmas(docs: list[Doc]) -> list[str]:
@@ -147,9 +222,31 @@ def main(argv: list[str] | None = None) -> int:
         help="score N random documents (fixed seed) for a quick check; the bin weights and the "
         "noun-lemma prefilter still come from every document",
     )
+    parser.add_argument("--ngrams", type=Path, default=NGRAMS, help="n-gram reference (.npz)")
+    parser.add_argument("--no-ngrams", action="store_true", help="leave the n-gram features out")
+    parser.add_argument(
+        "--build-ngrams",
+        action="store_true",
+        help="build the n-gram reference from WikiText-103's training text into --ngrams, then exit",
+    )
+    parser.add_argument("--ngram-words", type=int, default=NGRAM_WORDS, metavar="N")
     args = parser.parse_args(argv)
+    if args.build_ngrams:
+        model = build_ngrams(args.ngrams, args.ngram_words)
+        print(json.dumps(model.info, indent=2))
+        print(f"wrote {args.ngrams}")
+        return 0
     if args.sample and args.out == BASELINE:
         raise SystemExit("--sample needs --out, so it does not replace the full baseline")
+    ngrams = None
+    if not args.no_ngrams:
+        if not args.ngrams.exists():
+            raise SystemExit(
+                f"no n-gram reference at {args.ngrams}. Build it once with\n"
+                "    python examples/complexity_measures/baseline.py --build-ngrams\n"
+                "or pass --no-ngrams."
+            )
+        ngrams = NgramModel.load(args.ngrams)
 
     raw = [p.read_text() for p in args.documents] if args.documents else wikitext_articles()
     prepared = [strip_inline_code(strip_fenced_code(text)) for text in raw]
@@ -161,7 +258,9 @@ def main(argv: list[str] | None = None) -> int:
     ]
     noun_lemmas = noun_dominant_lemmas(docs)
     prefilter = frozenset(noun_lemmas)
-    kept = [(doc, c) for doc in docs if (c := measure(doc, None)).rate_words >= MIN_WORDS]
+    kept = [
+        (doc, c) for doc in docs if (c := measure(doc, None, ngrams=ngrams)).rate_words >= MIN_WORDS
+    ]
     arcs = [sum(c.dep_bin_arcs[i] for _, c in kept) for i in range(len(DEP_LENGTH_BINS))]
     weights = [round(a / sum(arcs), 4) for a in arcs]
 
@@ -170,7 +269,8 @@ def main(argv: list[str] | None = None) -> int:
         kept = random.Random(SAMPLE_SEED).sample(kept, min(args.sample, total))
     decider = HttpDecider() if args.decider else None
     counts = [
-        c if decider is None else measure(doc, decider, noun_lemmas=prefilter) for doc, c in kept
+        c if decider is None else measure(doc, decider, noun_lemmas=prefilter, ngrams=ngrams)
+        for doc, c in kept
     ]
     per_doc = [rates(c, weights) for c in counts]
     features = {
@@ -187,10 +287,11 @@ def main(argv: list[str] | None = None) -> int:
         "sentences": sum(c.sentences for c in counts),
         "spacy_model": args.spacy_model,
         "decider_features": args.decider or args.decider_from is not None,
+        "ngram_reference": None if ngrams is None else {"file": args.ngrams.name, **ngrams.info},
     }
     if args.decider_from is not None:
         earlier = earlier_features(args.decider_from, corpus, " ".join(noun_lemmas))
-        copied = [name for name in per_doc[0] if name not in features and name in earlier]
+        copied = [name for name in DECIDER_FEATURES if name in earlier]
         features = {  # keeps the order of `rates`, so the file's diff shows only what changed
             name: features[name] if name in features else earlier[name]
             for name in per_doc[0]

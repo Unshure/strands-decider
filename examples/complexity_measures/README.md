@@ -2,10 +2,11 @@
 
 **Experimental.** Written to be read rather than deployed.
 
-`measure.py` scores a text on six psycholinguistic complexity features from
+`measure.py` scores a text on eight psycholinguistic complexity features from
 [Clark, Martin & Mahowald (2026), *Why is AI-generated language so hard to understand?*](https://arxiv.org/html/2610.29162v1),
-and places each one against human writing. Four come straight from a spaCy parse; two ask a
-local Strands Decider server a `noul` question per candidate the parse surfaces.
+and places each one against human writing. Four come straight from a spaCy parse, two from a
+trigram model of human text (`ngrams.py`), and two ask a local Strands Decider server a `noul`
+question per candidate the parse surfaces.
 
 | Feature | Example (counted part in bold) | LLM-like direction | How it is measured | Unit |
 | --- | --- | --- | --- | --- |
@@ -13,7 +14,8 @@ local Strands Decider server a `noul` question per candidate the parse surfaces.
 | Object relatives without a relativizer | "This is the bug **the test missed**." | higher | the same, with no relativizer | per 1k words |
 | Dependency length | "The **report** that the team wrote last week **was** late." | higher | the paper's length-standardized mean arc length (Appendix B.3): words between linked words | words |
 | Stacked noun compounds | "The **cache eviction policy** failed." | higher | `compound` chains holding three or more common nouns | per 1k words |
-| Word surprisal | "The **convoluted** sentence is eating its own budget." | higher | `9 - zipf_frequency` from [`wordfreq`](https://pypi.org/project/wordfreq/): rarer words score higher ("convoluted" 5.95, "the" 1.27) | mean per word |
+| Unattested pairs | "a reader-**patience budget**" | higher | adjacent word pairs the reference text never has | per 1k pairs |
+| Trigram perplexity | "You should **footnote** it." scores higher than "You should mention it." | higher | how surprised a modified Kneser-Ney trigram model of the reference text is, per token | perplexity |
 | Denominal verbs | "We **gated** the rollout and **keyed** the dashboard by region." | higher | verbs whose lemma the human corpus uses mostly as a noun, asked yes/no by the decider | per 1k sentences |
 | Inanimate subject + animate verb | "**The function swallows** the error." | higher | active verbs whose subject is a common noun, "it"/"this", inline code or a product name, asked yes/no by the decider | per 1k sentences |
 
@@ -28,8 +30,15 @@ skip it, as the paper's do.
 
 Dependency length bins sentences by word count (1–5, 6–10, 11–15, 16–20, 21–30; longer ones
 are left out), takes each bin's mean arc length, and weights the bins by the share of arcs
-each holds in the human corpus. Word surprisal is this example's unigram stand-in for the
-paper's n-gram measures.
+each holds in the human corpus.
+
+The two n-gram measures compare the text with a reference of human writing, as the paper's
+Appendix B.2 does with KenLM. `ngrams.py` reimplements interpolated modified Kneser-Ney
+smoothing (Chen & Goodman, 1998) in numpy, so nothing needs compiling. The reference and the
+scored text both go through spaCy's English tokenizer and rule-based sentencizer, lowercased.
+A pair is two adjacent alphabetic tokens in one sentence; perplexity counts every token and
+each sentence end. The report also gives `mean_word_surprisal`, a unigram score from
+[`wordfreq`](https://pypi.org/project/wordfreq/), but `distance_from_human` leaves it out.
 
 The two decider questions a sentence raises travel in one request, so the sentence is
 encoded once and each extra question costs only its own tokens
@@ -69,12 +78,37 @@ your own genre from human-written files, with `baseline.py` (81 seconds on an M4
 
 ```bash
 pip install pyarrow
+python examples/complexity_measures/baseline.py --build-ngrams   # once, see below
 python examples/complexity_measures/baseline.py
-python examples/complexity_measures/baseline.py docs/*.md --name design-docs \
+python examples/complexity_measures/baseline.py docs/*.md --name design-docs --no-ngrams \
     --out examples/complexity_measures/baselines/design-docs.json
 python examples/complexity_measures/measure.py your_document.txt \
     --baseline examples/complexity_measures/baselines/design-docs.json
 ```
+
+**The n-gram reference** is built locally rather than shipped (48 MB): `--build-ngrams` counts
+the first 20M words of WikiText-103's training split into `baselines/wikitext103-ngrams.npz`.
+It skips training articles titled like a baseline article, because the training split repeats
+one of them ("The Hustler ( film )"): against a reference that held it, that article had no
+unattested pairs at all. The build downloads one 157 MB file into
+`~/.cache/strands-decider/wikitext` and takes about a minute. The baseline records which
+reference it was scored against, and `measure.py` skips the n-gram features, with a warning,
+when that file is missing or different. Another genre needs its own reference, which this
+example does not build yet, so `--no-ngrams` leaves the two features out.
+
+The paper does not give the size of its references. The size matters: the bigger the
+reference, the more pairs it has seen. Against the baseline articles, measured with a quick
+regex tokenizer:
+
+| Reference (WikiText-103 train) | Unattested pairs, mean of the baseline articles | Middle 80% of articles |
+| --- | --- | --- |
+| 0.5M words | 408 per 1k pairs | 342 to 464 |
+| 2M words | 306 | 245 to 363 |
+| 8M words | 205 | 145 to 261 |
+| 20M words | 153 | 97 to 212 |
+
+The paper's student essays come out at about 15 per 1k pairs against its Wikipedia
+reference, so its reference is probably far bigger than 20M words.
 
 The shipped baseline includes the decider features, scored with
 `StrandsAgents/strands-decider-E4B-gemma4-v2-2611` on MPS: one request per sentence with a
@@ -200,8 +234,9 @@ raised the flag, so you can judge the rules, the prompt and the threshold yourse
 
 ## Caveats
 
-- **Not a replication.** The paper uses trigram KenLM models against matched reference corpora
-  for its n-gram measures; this script uses unigram surprisal.
+- **Not a replication.** The n-gram measures follow the paper's method with a 20M-word Wikipedia
+  reference, which is probably much smaller than the paper's, so their absolute values are not
+  comparable with its Figure 5. Only the Wikipedia reference exists so far.
 - **Short documents swing.** Under 200 words (`short_document`), one hit moves a rate by
   several standard deviations: one noun stack in the 49-word plain policy paragraph puts it
   12 standard deviations above Wikipedia.

@@ -80,6 +80,7 @@ const ASSET_EXCLUDE = [
   "!deploy/lambda/Dockerfile",
   "!deploy/lambda/LLAMA_CPP_REV",
   "!deploy/lambda/patches/",
+  "!deploy/lambda/requirements/",
   "!deploy/lambda/function/",
   "!deploy/lambda/scripts/",
   "**/__pycache__",

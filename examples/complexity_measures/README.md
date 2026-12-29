@@ -95,11 +95,14 @@ subjects came out 2.7 per 1k sentences on the sample against 5.5 on the full cor
 
 The parse-only means sit near the Wikipedia lines of the paper's Figure 5: object relatives
 with a relativizer 0.40 per 1k words (paper about 0.3), stacked nouns 1.8 (about 2), dependency
-length 2.26 (about 2.3). Object relatives without a relativizer come out higher, 0.83 against
-about 0.35. Clauses on a date or time ("the year she left") are not counted, but of 40 random
-hits, 21 are direct-object relatives ("the advice Nero wanted"), 6 have the gap after a
-preposition ("the world he is living in"), 3 are unclear and 10 are wrong, mostly clauses on
-"time" that the parser does not tag as a date ("by the time the crews passed").
+length 2.26 (about 2.3). Object relatives without a relativizer come out higher, 0.64 against
+about 0.35. Reduced clauses are not counted when they tell when, how or why ("the year she
+left", "by the time the crews passed"), when their verb is "be" ("half the song it is"), or
+when the gap is the subject of a clause under the verb ("the forms he posits were provoked").
+Of 40 random hits from the earlier rule, these checks drop 8 of the 10 wrong ones, 1 unclear
+and none of the right ones. The 31 still counted are 21 direct-object relatives ("the advice
+Nero wanted"), 6 with the gap after a preposition ("the world he is living in"), 2 unclear and
+2 wrong.
 
 **The decider features use `E4B-gemma4-v2-2611`.** The cutoffs were checked by hand-labelling
 hits from the fixed 10-article `--sample` (1,864 sentences); the full baseline's means are in

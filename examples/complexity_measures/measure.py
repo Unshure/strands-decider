@@ -158,6 +158,12 @@ INANIMATE_PRONOUNS = frozenset({"it", "this", "that", "these", "those", "which"}
 WH_TAGS = frozenset({"WDT", "WP", "WP$", "WRB"})
 """Penn tags of relativizers: that/which, who/whom, whose, where/when/why."""
 
+ADVERBIAL_HEADS = frozenset(
+    "time way reason day moment year week month night hour minute season".split()
+)
+"""Nouns whose reduced relative clause usually tells when, how or why ("the day [she left]",
+"the way [he spoke]") rather than having the noun as its object."""
+
 DEP_LENGTH_BINS = ((1, 5), (6, 10), (11, 15), (16, 20), (21, 30))
 """Sentence-length bins in words (punctuation not counted), from the paper's Appendix B.3.
 
@@ -227,8 +233,10 @@ def object_relative(relcl_verb: Token) -> str | None:
 
     "the book [that she read]" -> "with"; "the book [she read]" -> "without"; "the woman
     [who read it]", "the place [where she lives]", "the person [to whom I spoke]" and "the
-    man [whose car I fixed]" -> None. A reduced clause on a date or time ("the year [she
-    left]") is an adverbial relative, not an object relative -> None.
+    man [whose car I fixed]" -> None. A reduced clause is not an object relative when it
+    modifies a time, manner or reason ("the year [she left]", "by the time [the crews
+    passed]"), when its verb is "be" ("half the song [it is]"), or when the gap is the subject
+    of a clause under the verb ("the forms [he posits were provoked]") -> None.
     """
     kids = list(relcl_verb.children)
     if not any(c.dep_ in ("nsubj", "nsubjpass") and c.tag_ not in WH_TAGS for c in kids):
@@ -238,7 +246,17 @@ def object_relative(relcl_verb: Token) -> str | None:
     )
     if relativizer is not None:
         return "with" if relativizer.head == relcl_verb and relativizer.dep_ == "dobj" else None
-    if any(c.dep_ == "dobj" for c in kids) or relcl_verb.head.ent_type_ in ("DATE", "TIME"):
+    head = relcl_verb.head
+    if (
+        any(c.dep_ == "dobj" for c in kids)
+        or head.ent_type_ in ("DATE", "TIME")
+        or head.lemma_.lower() in ADVERBIAL_HEADS
+        or relcl_verb.lemma_ == "be"
+        or any(
+            c.dep_ == "ccomp" and not any(g.dep_ in ("nsubj", "nsubjpass") for g in c.children)
+            for c in kids
+        )
+    ):
         return None
     return "without"
 

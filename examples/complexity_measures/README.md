@@ -196,7 +196,11 @@ raised the flag, so you can judge the rules, the prompt and the threshold yourse
 - **Prompts and thresholds are illustrative.** The paper's classifier (Jev, a hosted API)
   is not this decider. The cutoffs were chosen for E4B on small labelled samples; tune the
   `noul` instructions and `INANIMATE_PRESENT` / `DENOMINAL_PRESENT` on your own labelled
-  sample, and again for any other decider model, before trusting counts at scale.
+  sample, and again for any other decider model, before trusting counts at scale. Adding one
+  worked yes and one worked no to each question's instructions (one-shot) did not clearly
+  help, so the prompts stay without them. For inanimate subjects, ROC AUC was 0.94 against 0.95,
+  with the same hits at 0.5. For denominal verbs it was 0.60 against 0.56, and at 0.5 it traded
+  recall for precision (77% precision and 40% recall, against 72% and 53%).
 - **How far the inanimate-subject prompt was checked.** An earlier prompt asked whether the
   subject was inanimate, and the decider said yes to 96 of 98 candidates in the vLLM doc
   ("a request arrives", "batching happens"). The current prompt asks about the verb; it says

@@ -107,8 +107,11 @@ regex tokenizer:
 | 8M words | 205 | 145 to 261 |
 | 20M words | 153 | 97 to 212 |
 
-The paper's student essays come out at about 15 per 1k pairs against its Wikipedia
-reference, so its reference is probably far bigger than 20M words.
+With the shipped tokenizer, the 121 baseline articles average 156 unattested pairs per 1k pairs
+against the 20M-word reference (middle 80%: 101 to 212) and a trigram perplexity of 245
+(118 to 337). The paper's student essays come out at about 15 per 1k pairs against its
+Wikipedia reference, so its reference is probably far bigger than 20M words, and these values
+are not comparable with its Figure 5.
 
 The shipped baseline includes the decider features, scored with
 `StrandsAgents/strands-decider-E4B-gemma4-v2-2611` on MPS: one request per sentence with a
@@ -185,7 +188,7 @@ as right. The labels come from one reader, not trained annotators.
 
 ## What you get
 
-Parse-only output for `sample.txt`, trimmed:
+Output for `sample.txt` with `--no-decider`, trimmed:
 
 ```json
 {
@@ -197,15 +200,21 @@ Parse-only output for `sample.txt`, trimmed:
     "inanimate_animate_pairs_per_1k_sentences": null,
     "dependency_length": 2.041,
     "stacked_noun_compounds_per_1k_words": 26.087,
-    "mean_word_surprisal": 3.92
+    "mean_word_surprisal": 3.92,
+    "unattested_pairs_per_1k_pairs": 519.6,
+    "trigram_perplexity": 1942.1
   },
   "human_comparison": {
     "stacked_noun_compounds_per_1k_words": {
       "value": 26.087, "human_mean": 1.839, "human_sd": 1.588, "z": 15.27, "percentile": 100.0,
       "rank_z": 2.64
+    },
+    "unattested_pairs_per_1k_pairs": {
+      "value": 519.6, "human_mean": 156.209, "human_sd": 51.71, "z": 7.03, "percentile": 100.0,
+      "rank_z": 2.64
     }
   },
-  "distance_from_human": 0.42,
+  "distance_from_human": 0.94,
   "short_document": true,
   "flesch_reading_ease": 8.63,
   "reading_load": 26.6,

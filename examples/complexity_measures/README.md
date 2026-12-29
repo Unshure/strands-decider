@@ -123,7 +123,7 @@ the last columns:
 | Feature | Cutoff | Sample: labelled precision | Baseline mean, per 1k sentences | Paper's student essays |
 | --- | --- | --- | --- | --- |
 | Denominal verbs (`DENOMINAL_PRESENT`) | 0.5 | 64-68% (50 hits) | 75.8 (4 of 121 articles at 0) | about 40 |
-| Inanimate subjects (`INANIMATE_PRESENT`) | 0.5 | 1 right, 4 unclear, 0 wrong (all 5 hits) | 5.5 (75 of 121 at 0) | about 22 |
+| Inanimate subjects (`INANIMATE_PRESENT`) | 0.5 | 1 right, 4 unclear, 0 wrong (all 5 hits) | 5.5 (75 of 121 at 0) | about 15 |
 
 The paper has no Wikipedia line for these two features, so the essay figures are the nearest
 human reference, from a different genre.

@@ -7,15 +7,21 @@
 and places each one against human writing. Four come straight from a spaCy parse; two ask a
 local Strands Decider server a `noul` question per candidate the parse surfaces.
 
-| Feature | How it is measured | Unit |
-| --- | --- | --- |
-| Object relatives with a relativizer | `relcl` clauses whose antecedent is the object, with `that`/`which`/`whom` | per 1k words |
-| Object relatives without a relativizer | the same, with no relativizer ("the bug the test missed") | per 1k words |
-| Dependency length | the paper's length-standardized mean arc length (Appendix B.3) | words |
-| Stacked noun compounds | `compound` chains holding three or more common nouns | per 1k words |
-| Word surprisal | `9 - zipf_frequency` from [`wordfreq`](https://pypi.org/project/wordfreq/) | mean per word |
-| Denominal verbs | verbs whose lemma the human corpus uses mostly as a noun, asked yes/no by the decider | per 1k sentences |
-| Inanimate subject + animate verb | active verbs whose subject is a common noun, "it"/"this", inline code or a product name, asked yes/no by the decider | per 1k sentences |
+| Feature | Example (counted part in bold) | LLM-like direction | How it is measured | Unit |
+| --- | --- | --- | --- | --- |
+| Object relatives with a relativizer | "The book **that she read** was long." | lower (models drop the optional "that") | `relcl` clauses whose antecedent is the object, with `that`/`which`/`whom` | per 1k words |
+| Object relatives without a relativizer | "This is the bug **the test missed**." | higher | the same, with no relativizer | per 1k words |
+| Dependency length | "The **report** that the team wrote last week **was** late." | higher | the paper's length-standardized mean arc length (Appendix B.3): words between linked words | words |
+| Stacked noun compounds | "The **cache eviction policy** failed." | higher | `compound` chains holding three or more common nouns | per 1k words |
+| Word surprisal | "The **convoluted** sentence is eating its own budget." | higher | `9 - zipf_frequency` from [`wordfreq`](https://pypi.org/project/wordfreq/): rarer words score higher ("convoluted" 5.95, "the" 1.27) | mean per word |
+| Denominal verbs | "We **gated** the rollout and **keyed** the dashboard by region." | higher | verbs whose lemma the human corpus uses mostly as a noun, asked yes/no by the decider | per 1k sentences |
+| Inanimate subject + animate verb | "**The function swallows** the error." | higher | active verbs whose subject is a common noun, "it"/"this", inline code or a product name, asked yes/no by the decider | per 1k sentences |
+
+The LLM-like direction is the one the paper finds model text moving in, and every feature but
+the first is linked to harder reading the higher it goes. The target is not zero: human
+writers use all of them, so a document is unusual only when it falls outside the human range
+(see [The human baseline](#the-human-baseline)). `distance_from_human` signs each feature by
+this column, so a higher score always means more LLM-like.
 
 Inline code becomes the placeholder noun `code`, so the sentence still parses, and word counts
 skip it, as the paper's do.
@@ -84,13 +90,16 @@ python examples/complexity_measures/baseline.py --decider --sample 10 --out /tmp
 The sample is the same on every run, so two prompt versions are compared on the same text,
 and the bin weights and noun-lemma prefilter still come from the whole corpus. Ten articles
 (1,864 sentences) took 6 minutes on an M4 Pro, about 80 seconds of it parsing the corpus. Expect
-the sample's means to differ from the full run's, most for the rarer features: with E4B,
-inanimate subjects came out 9.7 per 1k sentences on the sample against 14.0 on the full corpus.
+the sample's means to differ from the full run's, most for the rarer features: inanimate
+subjects came out 2.7 per 1k sentences on the sample against 5.5 on the full corpus.
 
 The parse-only means sit near the Wikipedia lines of the paper's Figure 5: object relatives
 with a relativizer 0.40 per 1k words (paper about 0.3), stacked nouns 1.8 (about 2), dependency
-length 2.26 (about 2.3). Object relatives without a relativizer come out higher, 0.84 against
-about 0.35; the rule also counts gaps in intransitive clauses ("the year she left").
+length 2.26 (about 2.3). Object relatives without a relativizer come out higher, 0.83 against
+about 0.35. Clauses on a date or time ("the year she left") are not counted, but of 40 random
+hits, 21 are direct-object relatives ("the advice Nero wanted"), 6 have the gap after a
+preposition ("the world he is living in"), 3 are unclear and 10 are wrong, mostly clauses on
+"time" that the parser does not tag as a date ("by the time the crews passed").
 
 **The decider features use `E4B-gemma4-v2-2611`.** The cutoffs were checked by hand-labelling
 hits from the fixed 10-article `--sample` (1,864 sentences); the full baseline's means are in
@@ -98,8 +107,8 @@ the last columns:
 
 | Feature | Cutoff | Sample: labelled precision | Baseline mean, per 1k sentences | Paper's student essays |
 | --- | --- | --- | --- | --- |
-| Denominal verbs (`DENOMINAL_PRESENT`) | 0.5 | 64-68% (50 hits) | 75.7 (4 of 121 articles at 0) | about 40 |
-| Inanimate subjects (`INANIMATE_PRESENT`) | 0.85 | 6-50% (all 18 hits) | 14.0 (35 of 121 at 0) | about 22 |
+| Denominal verbs (`DENOMINAL_PRESENT`) | 0.5 | 64-68% (50 hits) | 75.8 (4 of 121 articles at 0) | about 40 |
+| Inanimate subjects (`INANIMATE_PRESENT`) | 0.5 | 1 right, 4 unclear, 0 wrong (all 5 hits) | 5.5 (75 of 121 at 0) | about 22 |
 
 The paper has no Wikipedia line for these two features, so the essay figures are the nearest
 human reference, from a different genre.
@@ -112,11 +121,15 @@ as right. The labels come from one reader, not trained annotators.
   and negative from NOMLEX nouns made from the same-spelled verb ("an attack"), E4B at 0.5 finds
   53% of denominal uses at 72% precision. Most hits are everyday conversions ("chaired",
   "funded", "bombed"); the wrong ones are verbs that came first ("awarded", "attacked").
-- **Inanimate subjects.** E4B separates right from wrong far better than E2B (ROC AUC 0.91
-  against 0.49 on 94 labelled candidates from Wikipedia, the vLLM doc and a dense snippet). It
-  scores the paper's kind of hit high ("this asymmetry bites" 0.98, "code refuses" 0.96, "vLLM
-  knows" 0.90). Wikipedia has few real cases, so most of its remaining hits are borderline
-  ("the sculpture suffered", "the magazine liked") or wrong ("conditions forced").
+- **Inanimate subjects.** The prompt asks whether a thing is given a mind, a body or a will,
+  and lists ordinary uses as no's: a thing causing, showing or undergoing something ("rising
+  costs pushed prices up", "the table shows the totals") and a group standing for its members.
+  None of its examples come from the labelled items. On 104 labelled candidates from
+  Wikipedia, the vLLM doc and a dense snippet (12 right, 24 unclear, 68 wrong), it scores ROC
+  AUC 0.95, and at 0.5 says yes to 14: 10 right, 3 unclear, 1 wrong. The earlier E4B prompt
+  scored 0.89 and needed 0.85 to find 10 right with 10 wrong; E2B scored 0.49. The candidates
+  were drawn from earlier prompts' yes answers, so recall is measured only within them, and
+  the low Wikipedia rate (5.5 per 1k sentences) may mean real cases are missed.
 - **Candidates.** Named people, organizations, places and events are not asked about ("Iraq
   invaded"). Common nouns, "it"/"this"-type pronouns, inline code and untagged or product
   names ("vLLM knows") are.

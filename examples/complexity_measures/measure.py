@@ -72,12 +72,12 @@ except ImportError:
     zipf_frequency = None
 
 
-INANIMATE_PRESENT = 0.85
-"""The inanimate-subject question's cutoff, for `E4B-gemma4-v2-2611`. On 94 hand-labelled
-candidates (Wikipedia, the vLLM design doc and a dense snippet), E4B separates right from wrong
-far better than E2B (ROC AUC 0.91 against 0.49), but at 0.5 it still says yes to 49 of the 62
-wrong ones; at 0.85 it keeps 10 of the 12 right ones and 4 wrong ones. The cutoff was chosen on
-those same 94, so expect it to do somewhat worse on new text."""
+INANIMATE_PRESENT = 0.5
+"""The inanimate-subject question's cutoff, for `E4B-gemma4-v2-2611`. On 104 hand-labelled
+candidates (Wikipedia, the vLLM design doc and a dense snippet; 12 right, 24 unclear, 68 wrong),
+the current prompt scores ROC AUC 0.95 and at 0.5 says yes to 14: 10 right, 3 unclear, 1 wrong.
+The previous prompt scored 0.89 and needed 0.85 to get 10 right with 10 wrong. The candidates
+were drawn from earlier prompts' yes answers, so recall is measured only within them."""
 
 DENOMINAL_PRESENT = 0.5
 """The denominal question's cutoff, for `E4B-gemma4-v2-2611`. On 407 WikiText verb uses inside
@@ -227,8 +227,8 @@ def object_relative(relcl_verb: Token) -> str | None:
 
     "the book [that she read]" -> "with"; "the book [she read]" -> "without"; "the woman
     [who read it]", "the place [where she lives]", "the person [to whom I spoke]" and "the
-    man [whose car I fixed]" -> None. A gap in an intransitive clause ("the day [she left]")
-    still reads as "without".
+    man [whose car I fixed]" -> None. A reduced clause on a date or time ("the year [she
+    left]") is an adverbial relative, not an object relative -> None.
     """
     kids = list(relcl_verb.children)
     if not any(c.dep_ in ("nsubj", "nsubjpass") and c.tag_ not in WH_TAGS for c in kids):
@@ -238,7 +238,9 @@ def object_relative(relcl_verb: Token) -> str | None:
     )
     if relativizer is not None:
         return "with" if relativizer.head == relcl_verb and relativizer.dep_ == "dobj" else None
-    return None if any(c.dep_ == "dobj" for c in kids) else "without"
+    if any(c.dep_ == "dobj" for c in kids) or relcl_verb.head.ent_type_ in ("DATE", "TIME"):
+        return None
+    return "without"
 
 
 def _compound_nouns(tok: Token) -> int:
@@ -353,25 +355,29 @@ def denominal_question(verb: Token) -> dict[str, Any]:
 
 
 def inanimate_question(verb: Token, subj: Token) -> dict[str, Any]:
-    """Ask about the verb, not only the subject: "is the subject a thing?" is true of most
-    subjects in technical text ("the request arrives", "the value becomes zero")."""
+    """Ask whether a thing is given a mind, a body or a will, and name the ordinary uses that do
+    not count: a thing causing, showing or undergoing something ("conditions forced", "the
+    report says"), and a group standing for its members ("the magazine liked")."""
     return {
         "type": "noul",
         "instructions": (
             f"In this sentence, the subject of the verb '{verb.text}' is '{subj.text}'. Is "
-            f"'{subj.text}' a thing, idea or piece of software doing something that the verb "
-            f"'{verb.lemma_}' normally describes only people or animals doing?"
+            f"'{subj.text}' a thing, idea or piece of software described as doing something that "
+            f"only a person or animal can really do, such as wanting, knowing, refusing, eating "
+            f"or living somewhere?"
         ),
         "criteria": {
             "true": (
-                "the subject is not a person or animal, and in everyday English this verb is used "
-                "for people or animals, as in 'the function swallows the error', 'this asymmetry "
-                "bites' or 'the budget ate our savings'"
+                "a non-living subject is given a mind, a body or a will: 'the parser chokes on the "
+                "comma', 'the cache forgets old entries', 'the API wants a token', 'the build "
+                "complains about the flag'"
             ),
             "false": (
-                "the subject is a person, animal or group of people, or the verb is ordinary for "
-                "things, as in 'the train arrives', 'the value becomes zero', 'the box contains "
-                "books' or 'the meeting happens'"
+                "the subject is a person, animal or group of people, or a group standing for its "
+                "members ('the newspaper praised the film'); or the verb is an ordinary way to say "
+                "that a thing causes, contains, shows or undergoes something: 'rising costs pushed "
+                "prices up', 'the flood damaged homes', 'the scandal split the party', 'the "
+                "bridge has cracked', 'the table shows the totals', 'the evidence points to fraud'"
             ),
         },
     }

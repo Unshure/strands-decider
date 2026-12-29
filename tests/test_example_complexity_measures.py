@@ -45,6 +45,8 @@ class StubDecider:
         ("The man whom I met was kind.", "with"),
         ("The house the contractors built is old.", "without"),
         ("This is the bug the test missed.", "without"),
+        ("The day we arrived was cold.", None),
+        ("The following year she collided with a cruiser.", None),
         ("The place where she lives is quiet.", None),
         ("The person to whom I spoke agreed.", None),
         ("The man whose car I fixed paid me.", None),

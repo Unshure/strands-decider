@@ -13,7 +13,9 @@ The output holds the share of dependency arcs in each sentence-length bin (the w
 paper standardizes dependency length with) and every document's rates, sorted, so
 `measure.py` can place a new document in the human distribution. The decider features are
 left out unless you pass `--decider`, which needs a running server and asks one request per
-sentence of the corpus. WikiText needs `pyarrow`.
+sentence of the corpus. After a change to the parse features only, `--decider-from` copies the
+decider features from an earlier baseline of the same documents instead. WikiText needs
+`pyarrow`.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ import sys
 import urllib.request
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 import spacy
 from spacy.tokens import Doc
@@ -100,13 +103,43 @@ def noun_dominant_lemmas(docs: list[Doc]) -> list[str]:
     return sorted(lemma for lemma, n in nouns.items() if n > verbs[lemma])
 
 
+def earlier_features(path: Path, corpus: dict[str, Any], noun_lemmas: str) -> dict[str, Any]:
+    """The feature columns of an earlier baseline, after checking it scored the same documents
+    with the same parser and noun-lemma prefilter.
+
+    Nothing here can tell whether the decider candidates or questions changed since that
+    baseline was built, so rerun with `--decider` after such a change.
+    """
+    earlier = json.loads(path.read_text())
+    if not earlier["corpus"].get("decider_features"):
+        raise SystemExit(f"{path} has no decider features to copy")
+    for key in ("documents", "sampled_from", "words", "sentences", "spacy_model"):
+        if earlier["corpus"].get(key) != corpus[key]:
+            raise SystemExit(
+                f"{path} does not match this run: {key} is {earlier['corpus'].get(key)}, "
+                f"not {corpus[key]}"
+            )
+    if earlier["noun_lemmas"] != noun_lemmas:
+        raise SystemExit(f"{path} used another noun-lemma prefilter")
+    features: dict[str, Any] = earlier["features"]
+    return features
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("documents", nargs="*", type=Path, help="default: WikiText-103")
     parser.add_argument("--name", default="WikiText-103 test+validation (Wikipedia, 2016)")
     parser.add_argument("--out", type=Path, default=BASELINE)
     parser.add_argument("--spacy-model", default=SPACY_MODEL)
-    parser.add_argument("--decider", action="store_true", help="also score the decider features")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--decider", action="store_true", help="also score the decider features")
+    source.add_argument(
+        "--decider-from",
+        type=Path,
+        metavar="BASELINE",
+        help="copy the decider features from an earlier baseline of the same documents, after a "
+        "change to the parse features only",
+    )
     parser.add_argument(
         "--sample",
         type=int,
@@ -146,16 +179,27 @@ def main(argv: list[str] | None = None) -> int:
         if any(d[name] is not None for d in per_doc)
     }
 
+    corpus = {
+        "name": args.name,
+        "documents": len(counts),
+        "sampled_from": total if args.sample else None,
+        "words": sum(c.rate_words for c in counts),
+        "sentences": sum(c.sentences for c in counts),
+        "spacy_model": args.spacy_model,
+        "decider_features": args.decider or args.decider_from is not None,
+    }
+    if args.decider_from is not None:
+        earlier = earlier_features(args.decider_from, corpus, " ".join(noun_lemmas))
+        copied = [name for name in per_doc[0] if name not in features and name in earlier]
+        features = {  # keeps the order of `rates`, so the file's diff shows only what changed
+            name: features[name] if name in features else earlier[name]
+            for name in per_doc[0]
+            if name in features or name in copied
+        }
+        print(f"copied from {args.decider_from}: {', '.join(copied)}")
+
     baseline = {
-        "corpus": {
-            "name": args.name,
-            "documents": len(counts),
-            "sampled_from": total if args.sample else None,
-            "words": sum(c.rate_words for c in counts),
-            "sentences": sum(c.sentences for c in counts),
-            "spacy_model": args.spacy_model,
-            "decider_features": args.decider,
-        },
+        "corpus": corpus,
         "dependency_length_bins": [list(b) for b in DEP_LENGTH_BINS],
         "dependency_length_bin_weights": weights,
         "features": features,

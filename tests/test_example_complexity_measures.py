@@ -6,7 +6,9 @@ the comparison against a human baseline. Skipped when spaCy or `en_core_web_sm` 
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -183,3 +185,32 @@ def test_rank_z_bounds_zero_heavy_features() -> None:
     assert far["z"] > 20
     assert far["rank_z"] < 2
     assert zero["percentile"] == 45.0  # ties with nine zeros count as half, not "90th"
+
+
+@pytest.mark.usefixtures("nlp")
+def test_baseline_copies_decider_features_only_from_the_same_documents(tmp_path: Path) -> None:
+    from examples.complexity_measures import baseline as b
+
+    docs = []
+    for i in (1, 2):  # 250 and 500 words, over MIN_WORDS
+        path = tmp_path / f"doc{i}.txt"
+        path.write_text("The analysis the committee rejected was prepared by two people. " * 25 * i)
+        docs.append(str(path))
+    parse_only, earlier, rebuilt = (tmp_path / f"{n}.json" for n in ("a", "b", "c"))
+    sm = ["--spacy-model", "en_core_web_sm"]
+    b.main([*docs, *sm, "--out", str(parse_only)])
+
+    # Stand in for a run with the decider: same documents, plus a decider column.
+    data = json.loads(parse_only.read_text())
+    data["corpus"]["decider_features"] = True
+    data["features"]["denominal_verbs_per_1k_sentences"] = {"values": [1.0, 2.0]}
+    earlier.write_text(json.dumps(data))
+
+    b.main([*docs, *sm, "--decider-from", str(earlier), "--out", str(rebuilt)])
+    result = json.loads(rebuilt.read_text())
+    assert result["corpus"]["decider_features"] is True
+    assert result["features"]["denominal_verbs_per_1k_sentences"] == {"values": [1.0, 2.0]}
+    assert result["features"].keys() == data["features"].keys()
+
+    with pytest.raises(SystemExit, match="documents is 2, not 1"):
+        b.main([docs[0], *sm, "--decider-from", str(earlier), "--out", str(rebuilt)])

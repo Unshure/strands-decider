@@ -81,6 +81,18 @@ The shipped baseline includes the decider features, scored with
 candidate. `baseline.py` leaves them out unless you pass `--decider` with a server running.
 An earlier E2B run of the same corpus took 54 minutes on an M4 Pro; E4B is slower.
 
+After a change to the parse features only, rebuild without the decider and copy the two
+decider columns from the shipped file:
+
+```bash
+python examples/complexity_measures/baseline.py \
+    --decider-from examples/complexity_measures/baselines/wikitext103.json
+```
+
+It stops if that file scored other documents or used another parser or noun-lemma prefilter.
+It cannot tell whether the decider's candidates or questions changed, so rerun with `--decider`
+after such a change.
+
 To try a prompt change without the full run, score a fixed random subset:
 
 ```bash

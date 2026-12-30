@@ -38,6 +38,7 @@ class StubDecider:
     """Says yes to every question and records each request. `judge` is the server client's."""
 
     judge = m.HttpDecider.judge
+    concurrency = 1
 
     def __init__(self) -> None:
         self.requests: list[tuple[str, list[dict[str, Any]]]] = []

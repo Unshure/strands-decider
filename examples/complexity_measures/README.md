@@ -79,10 +79,13 @@ python skills/deslopping-text/scripts/measure.py your_document.txt --no-decider 
 
 The two decider checks run through `strands-decider ask`, which loads the model on each call
 and can take minutes. `--no-decider` skips them and runs only the parse-based checks, in
-seconds. `--decider-url URL` uses a running `strands-decider serve` instead. `ask` uses
-`StrandsAgents/strands-decider-E4B-gemma4-v2-2611` unless `--model` names another, the model
-the shipped baseline's decider features and the cutoffs below were tuned on. To skip the load
-on every call, serve it once with
+seconds. `--lambda-url URL` sends them to the Function URL of a
+[`deploy/lambda`](../../deploy/lambda/README.md) stack, signed with your AWS credentials (it
+needs `pip install botocore`). `--decider-url URL` uses a running `strands-decider serve`.
+`ask` uses `StrandsAgents/strands-decider-E4B-gemma4-v2-2611` unless `--model` names another,
+the model the shipped baseline's decider features and the cutoffs below were tuned on. A
+Lambda stack answers with the model it was deployed with, so one that serves another model,
+such as E2B, needs its own cutoffs. To skip the load on every call, serve E4B once with
 `strands-decider serve StrandsAgents/strands-decider-E4B-gemma4-v2-2611 --port 8099` and pass
 `--decider-url http://127.0.0.1:8099`.
 

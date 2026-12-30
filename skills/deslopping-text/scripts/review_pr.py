@@ -32,9 +32,10 @@ It only reads: it never writes to the PR.
 
 The noun-used-as-a-verb check runs the decider with `strands-decider ask`, so no server is
 needed. Every question in the PR goes into one `ask` call, because each call loads the model.
-`--no-decider` skips it and runs only the parse-based checks. `--decider-url` uses a running
-`strands-decider serve` instead. The inanimate-subject check never runs here: in docs,
-"Returns the..." is normal.
+`--no-decider` skips it and runs only the parse-based checks. `--lambda-url` sends the
+questions to the Function URL of a `deploy/lambda` stack, signed with your AWS credentials.
+`--decider-url` uses a running `strands-decider serve` instead. The inanimate-subject check
+never runs here: in docs, "Returns the..." is normal.
 """
 
 from __future__ import annotations
@@ -56,17 +57,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import extractors
 from extractors import Block, ExtractError, markdown_sections
 from measure import (
-    DEFAULT_MODEL,
     LOAD_WEIGHTS,
     AskDecider,
     Candidate,
     Counts,
     Flag,
     HttpDecider,
+    add_decider_args,
     apply_answers,
     candidates,
     load_nlp,
     measure,
+    pick_decider,
     prepare,
     report,
 )
@@ -478,14 +480,6 @@ def render(data: dict[str, Any]) -> str:
 # --------------------------------------------------------------------------- cli
 
 
-def pick_decider(args: argparse.Namespace) -> Decider | None:
-    if args.no_decider:
-        return None
-    if args.decider_url:
-        return HttpDecider(args.decider_url)
-    return AskDecider(args.model, args.device)
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("pr", help="PR URL, or PR number with --repo")
@@ -497,14 +491,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=MIN_WORDS,
         help=f"skip blocks shorter than this (default {MIN_WORDS})",
     )
-    parser.add_argument(
-        "--no-decider", action="store_true", help="skip the decider check (no model needed)"
-    )
-    parser.add_argument("--model", default=DEFAULT_MODEL, help="decider model for `ask`")
-    parser.add_argument("--device", help="passed to `strands-decider ask --device`")
-    parser.add_argument(
-        "--decider-url", help="use a running `strands-decider serve` here instead of `ask`"
-    )
+    add_decider_args(parser)
     parser.add_argument("--spacy-model", default="en_core_web_sm")
     args = parser.parse_args(argv)
 

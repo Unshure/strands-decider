@@ -43,7 +43,9 @@ python skills/deslopping-text/scripts/measure.py your_document.txt --show-hits
 
 The two decider checks run through `strands-decider ask`, which loads the model on each call
 and can take minutes. `--no-decider` skips them and runs only the parse-based checks, in
-seconds. `--decider-url URL` uses a running `strands-decider serve` instead.
+seconds. `--lambda-url URL` sends them to the Function URL of a
+[`deploy/lambda`](../../deploy/lambda/README.md) stack, signed with your AWS credentials (it
+needs `pip install botocore`). `--decider-url URL` uses a running `strands-decider serve`.
 
 To have an agent run the score, fix and rescore loop, point it at
 [`skills/deslopping-text/SKILL.md`](../../skills/deslopping-text/SKILL.md).

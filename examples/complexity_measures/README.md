@@ -76,6 +76,52 @@ python examples/complexity_measures/measure.py your_document.txt --show-hits
 With `--show-hits` the script also prints each flagged sentence with the candidate that
 raised the flag, so you can judge the prompt and threshold yourself.
 
+## Review a pull request
+
+`review_pr.py` scores the docs and comments a GitHub PR adds or changes:
+
+```bash
+python examples/complexity_measures/review_pr.py https://github.com/OWNER/REPO/pull/123
+```
+
+It writes `readability-report/report.md` and `report.json`. `--post` puts the report on the
+PR as a comment, and updates that comment on later runs. It reads the PR with the `gh` CLI.
+
+It scores the PR description, section by section, and the prose in every changed file. Each
+file type has its own extractor in `extractors/`:
+
+| Module | Files | What it reads |
+| --- | --- | --- |
+| `python_docs.py` | `.py` | docstrings, `#` comment blocks |
+| `c_comments.py` | C, C++, CUDA, Rust, Go, Java, Kotlin, Swift, JS, TS, CSS, proto, and similar | `//` and `/* */` blocks, JSDoc, Rust docs |
+| `shell_comments.py` | `.sh` | `#` comment blocks |
+| `yaml_comments.py` | `.yml`, GitHub workflows | `#` comment blocks |
+| `dockerfile_comments.py` | `Dockerfile` | `#` comment blocks |
+| `hash_comments.py` | TOML, INI, Terraform, Ruby, Perl, R, Makefile, CMake, Nix, and similar | `#` comment blocks |
+| `dash_comments.py` | SQL, Lua, Haskell | `--` comment blocks |
+| `html_comments.py` | HTML, XML, SVG, Vue, Svelte | `<!-- -->` comments |
+| `markdown_sections.py` | `.md` | one block per heading |
+| `plain_text.py` | `.txt`, `.rst`, `.adoc`, `README` | one block per heading |
+| `notebook_cells.py` | `.ipynb` | markdown cells, code-cell comments |
+| `patch_files.py` | `.patch`, `.diff` | the patch message, and prose in the added lines |
+| `fallback.py` | any other text file | the whole file if it is prose, else prose-like comment blocks |
+
+`fallback.py` skips binaries, lockfiles, data files (`.json`, `.csv`) and `LICENSE` files.
+
+Only blocks of at least 25 words (`--min-words`) are checked, so one-line comments are left
+out. The decider check runs through `strands-decider ask` by default. `--no-decider` skips it.
+To add a file type, write a module with `SUFFIXES`, `NAMES` and `extract(source)`, and add it
+to `EXTRACTORS` in `extractors/__init__.py`.
+
+Not read yet:
+
+- **Markdown tables.** They are dropped, even when their cells hold full sentences, such as a
+  configuration table with a description column. That prose is not scored.
+- **Commit messages.** Only the PR description is read.
+- **String literals**, such as error messages and CLI help text.
+- **Block comments in Lua (`--[[ ]]`) and Haskell (`{- -}`)**, and `<script>` comments in
+  Vue and Svelte files.
+
 ## Caveats
 
 - **Not a replication.** The paper uses a trigram KenLM against a matched reference corpus

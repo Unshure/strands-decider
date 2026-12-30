@@ -3,7 +3,12 @@
 ## measure.py
 
 `measure.py FILE` prints one JSON object. Then, with `--show-hits`, it prints each flagged
-sentence followed by `=> kind: detail` for each reason, and then the rare words.
+sentence followed by `=> kind: detail` for each reason. With `--by-paragraph`, it prints each
+paragraph that has a flag: its word count, its reading load and that load's share of the whole
+text's, then a line per flagged sentence with the sentence's first words and its reasons, then
+the paragraph's rare words. The paragraphs come in order of reading load, highest first, and
+are scored without the decider. A heading, a list item and a quote line each count as a
+paragraph. Either option ends with the rare words of the whole text.
 
 | Field | Meaning |
 | --- | --- |

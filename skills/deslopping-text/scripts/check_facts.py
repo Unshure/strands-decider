@@ -28,9 +28,11 @@ Fact = tuple[str, str]
 _FENCED_CODE = re.compile(
     r"^[ \t]*(?:>[ \t]*)*(`{3,}|~{3,}).*?^[ \t]*(?:>[ \t]*)*\1[ \t]*$", re.DOTALL | re.MULTILINE
 )
-_INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)")
-"""An inline code span. It ends at a run of backticks as long as the run it opens with, so the
-code can hold a shorter run."""
+_INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`)((?:[^\n]|\n(?![ \t]*\n))+?)(?<!`)\1(?!`)")
+"""An inline code span, which may wrap onto the next line. It ends at a run of backticks as
+long as the run it opens with, so the code can hold a shorter run."""
+_QUOTE = re.compile(r"[ \t]*(?:>[ \t]?)+")
+"""The quote markers in front of a line, such as `> ` or `> > `."""
 _LINK_TARGET = re.compile(r"\]\(\s*<?([^\s<>()]+)")
 _URL = re.compile(r"https?://[^\s<>()\[\]\"'`]+")
 _SLASHED = re.compile(r"(?<![\w/.~-])[\w.~/-]*/[\w.~/-]*")
@@ -64,6 +66,17 @@ def _path(match: re.Match[str]) -> Fact | None:
     return ("path", token) if _FILE_NAME.fullmatch(token.rsplit("/", 1)[-1]) else None
 
 
+def _code_block(match: re.Match[str]) -> Fact:
+    """A fenced code block without the indent or quote markers around it, so moving it into a
+    list item or a quote keeps it."""
+    block = match.group()
+    quote = _QUOTE.match(block)
+    if quote:
+        markers = rf"^[ \t]*(?:>[ \t]?){{{quote.group().count('>')}}}"
+        block = re.sub(markers, "", block, flags=re.MULTILINE)
+    return ("code block", textwrap.dedent(block).strip())
+
+
 def _number(match: re.Match[str]) -> Fact | None:
     """A number, unless it numbers a list item: that is layout, not a fact."""
     line_start = match.string.rfind("\n", 0, match.start()) + 1
@@ -72,8 +85,8 @@ def _number(match: re.Match[str]) -> Fact | None:
 
 
 _READERS: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], Fact | None]], ...] = (
-    (_FENCED_CODE, lambda m: ("code block", textwrap.dedent(m.group()).strip())),
-    (_INLINE_CODE, lambda m: ("code", m.group(2).strip())),
+    (_FENCED_CODE, _code_block),
+    (_INLINE_CODE, lambda m: ("code", re.sub(r"\s*\n\s*", " ", m.group(2)).strip())),
     (_LINK_TARGET, _link),
     (_URL, lambda m: ("url", m.group().rstrip(_TRAILING))),
     (_SLASHED, _path),

@@ -63,6 +63,8 @@ def test_prose_slashes_list_numbers_and_other_words_are_not_facts(text: str) -> 
 def test_a_fact_keeps_its_form_when_only_the_markup_around_it_changes() -> None:
     assert facts("See https://x.dev/a.") == facts("See [the docs](https://x.dev/a).")
     assert facts("```bash\nls\n```\n") == facts("- List it:\n\n  ```bash\n  ls\n  ```\n")
+    assert facts("```bash\nls\n> x\n```\n") == facts("> Note:\n>\n> ```bash\n> ls\n> > x\n> ```\n")
+    assert facts("Run `docker stop` now.") == facts("Run `docker\n  stop` now.")
     assert facts("Five modes.") == facts("It has five modes.")
 
 

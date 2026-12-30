@@ -54,6 +54,8 @@ class StubDecider:
         ("The dog that chased the cat barked.", None),
         ("The book which was written by her sold well.", None),
         ("The book that she read was long.", "with"),
+        ("Interventions return typed actions that the framework interprets.", "with"),  # IN tag
+        ("Handlers return typed decisions that the framework applies with care.", "with"),  # mark
         ("The man whom I met was kind.", "with"),
         ("She sold the house the contractors built.", "without"),
         ("This is the bug the test missed.", "without"),
@@ -79,6 +81,9 @@ def test_object_relative(nlp: Any, sentence: str, expected: str | None) -> None:
         ("The power pop song charted.", True),
         ("The cache policy failed.", False),
         ("He moved to New York City.", False),
+        ("The reader-patience budget ran out.", True),
+        ("Hooks are low-level event callbacks.", False),  # "low-level" acts as an adjective
+        ("They conflict with last-write-wins semantics.", False),
     ],
 )
 def test_stacked_compound_counts_common_nouns(nlp: Any, sentence: str, expected: bool) -> None:

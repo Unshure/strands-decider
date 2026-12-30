@@ -327,13 +327,17 @@ def object_relative(relcl_verb: Token) -> str | None:
     kids = list(relcl_verb.children)
     if not any(c.dep_ in ("nsubj", "nsubjpass") and c.tag_ not in WH_TAGS for c in kids):
         return None
-    relativizer = next(
-        (t for t in relcl_verb.subtree if t.i < relcl_verb.i and t.tag_ in WH_TAGS), None
+    relativizer = next(  # the small parser sometimes tags a relativizer "that" IN, not WDT
+        (
+            t
+            for t in relcl_verb.subtree
+            if t.i < relcl_verb.i
+            and (t.tag_ in WH_TAGS or (t.lower_ == "that" and t.head == relcl_verb))
+        ),
+        None,
     )
-    if relativizer is not None:
-        return "with" if relativizer.head == relcl_verb and relativizer.dep_ == "dobj" else None
     head = relcl_verb.head
-    if (
+    not_object = (
         any(c.dep_ == "dobj" for c in kids)
         or head.ent_type_ in ("DATE", "TIME")
         or head.lemma_.lower() in ADVERBIAL_HEADS
@@ -342,14 +346,46 @@ def object_relative(relcl_verb: Token) -> str | None:
             c.dep_ == "ccomp" and not any(g.dep_ in ("nsubj", "nsubjpass") for g in c.children)
             for c in kids
         )
+    )
+    if relativizer is not None:
+        if relativizer.head != relcl_verb:
+            return None
+        if relativizer.dep_ == "dobj":
+            return "with"
+        # The small parser can label an object "that" as a complementizer (`mark`); the
+        # clause then has no object of its own, and the reduced-clause checks decide.
+        is_mark = relativizer.lower_ == "that" and relativizer.dep_ == "mark"
+        return "with" if is_mark and not not_object else None
+    return None if not_object else "without"
+
+
+def _in_adjective_hyphen_word(tok: Token) -> bool:
+    """True for a word inside a hyphenated word with a part that is not a common noun.
+
+    "low-level" and "last-write-wins" act as adjectives, so their nouns do not stack; every
+    part of "reader-patience" is a noun, so it still does.
+    """
+    doc, parts = tok.doc, [tok]
+    i = tok.i  # walk left over "word-" pieces written without spaces
+    while (
+        i >= 2 and doc[i - 1].text == "-" and not (doc[i - 2].whitespace_ or doc[i - 1].whitespace_)
     ):
-        return None
-    return "without"
+        i -= 2
+        parts.append(doc[i])
+    i = tok.i  # and right over "-word" pieces
+    while (
+        i + 2 < len(doc)
+        and doc[i + 1].text == "-"
+        and not (doc[i].whitespace_ or doc[i + 1].whitespace_)
+    ):
+        i += 2
+        parts.append(doc[i])
+    return len(parts) > 1 and any(p.pos_ != "NOUN" for p in parts)
 
 
 def _compound_nouns(tok: Token) -> int:
     """Common nouns in the `compound` chain under `tok`, `tok` included."""
-    own = 1 if tok.pos_ == "NOUN" else 0
+    own = 1 if tok.pos_ == "NOUN" and not _in_adjective_hyphen_word(tok) else 0
     return own + sum(_compound_nouns(c) for c in tok.children if c.dep_ == "compound")
 
 

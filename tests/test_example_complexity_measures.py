@@ -147,6 +147,17 @@ def test_report_compares_decider_rates_only_with_the_same_model(nlp: Any) -> Non
     assert "denominal_verbs_per_1k_sentences" in m.report(counts, baseline)["human_comparison"]
 
 
+def test_review_pr_asks_only_about_verbs_in_the_noun_lemma_prefilter(nlp: Any) -> None:
+    import review_pr as r
+
+    batch = r.Batch(nlp, frozenset({"cache"}))
+    job = batch.add("They cache the result and read the log.")
+    decider = StubDecider(m.E2B)
+    batch.run(decider)
+    assert [len(questions) for _, questions in decider.requests] == [1]  # "cache", not "read"
+    assert batch.jobs[job][0].denominal_verbs == 1
+
+
 def test_denominal_candidates_follow_the_noun_lemma_prefilter(nlp: Any) -> None:
     (sent,) = nlp("They cache the result and read the log.").sents
     assert [t.text for t in m.denominal_candidates(sent, frozenset({"cache"}))] == ["cache"]

@@ -31,7 +31,9 @@ with `actions/upload-artifact`. It reads the PR with the `gh` CLI, so it uses yo
 It only reads: it never writes to the PR.
 
 The noun-used-as-a-verb check runs the decider with `strands-decider ask`, so no server is
-needed. Every question in the PR goes into one `ask` call, because each call loads the model.
+needed. As in `measure.py`, it asks only about verbs whose lemma the baseline's corpus uses
+mostly as a noun. Every question in the PR goes into one `ask` call, because each call loads
+the model.
 `--no-decider` skips it and runs only the parse-based checks. `--lambda-url` sends the
 questions to the Function URL of a `deploy/lambda` stack, signed with your AWS credentials.
 `--decider-url` uses a running `strands-decider serve` instead. The inanimate-subject check
@@ -67,6 +69,7 @@ from measure import (
     apply_answers,
     candidates,
     cutoffs_for,
+    load_baseline,
     load_nlp,
     measure,
     pick_decider,
@@ -233,13 +236,16 @@ class Batch:
     faster than one per block.
     """
 
-    def __init__(self, nlp) -> None:
+    def __init__(self, nlp, noun_lemmas: frozenset[str] | None = None) -> None:
+        """`noun_lemmas` limits the noun-used-as-a-verb questions to verbs with those lemmas."""
         self.nlp = nlp
+        self.noun_lemmas = noun_lemmas
         self.jobs: list[tuple[Counts, list[Candidate]]] = []
 
     def add(self, text: str) -> int:
         doc = self.nlp(prepare(text))
-        self.jobs.append((measure(doc, None), candidates(doc, ask_inanimate=False)))
+        found = candidates(doc, ask_inanimate=False, noun_lemmas=self.noun_lemmas)
+        self.jobs.append((measure(doc, None), found))
         return len(self.jobs) - 1
 
     def run(self, decider: Decider | None) -> None:
@@ -302,7 +308,7 @@ class Item:
 def review(
     nlp, decider: Decider | None, pr: PullRequest, min_words: int = MIN_WORDS
 ) -> dict[str, Any]:
-    batch = Batch(nlp)
+    batch = Batch(nlp, frozenset(load_baseline()["noun_lemmas"].split()))
     # (path, new block, job for new, old block, job for old or None)
     pending: list[tuple[str, Block, int, Block | None, int | None]] = []
     skipped: list[str] = []

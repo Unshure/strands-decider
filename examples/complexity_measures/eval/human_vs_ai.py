@@ -4,7 +4,7 @@
 lead section of the Wikipedia article as of its last revision before 2020, and
 `human_vs_ai/ai/<model>/<slug>.txt` is an encyclopedia-style lead of the same length written
 by that model (how, in `human_vs_ai/README.md`). The script scores every text with
-`measure.py` and reports, for `distance_from_human` and for each feature signed by its
+`skills/deslopping-text/scripts/measure.py` and reports, for `distance_from_human` and for each feature signed by its
 LLM-like direction:
 
 - `paired`: how often the AI text scores higher than the human text on the same topic, ties
@@ -30,7 +30,7 @@ import spacy
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "human_vs_ai"
-sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE.parents[2] / "skills" / "deslopping-text" / "scripts"))
 
 from measure import (  # noqa: E402
     LLM_DIRECTION,

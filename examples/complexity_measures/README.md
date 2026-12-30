@@ -2,6 +2,11 @@
 
 **Experimental.** Written to be read rather than deployed.
 
+The code lives in the [`deslopping-text` skill](../../skills/deslopping-text/SKILL.md), in
+`skills/deslopping-text/scripts/`, so an agent can run it from the skill: `measure.py`,
+`ngrams.py` and the human baseline in `baselines/`. This folder holds `baseline.py`, which
+builds that baseline, the eval set, the sample text and the proposal for a GitHub workflow.
+
 `measure.py` scores a text on eight psycholinguistic complexity features from
 [Clark, Martin & Mahowald (2026), *Why is AI-generated language so hard to understand?*](https://arxiv.org/html/2610.29162v1),
 and places each one against human writing. Four come straight from a spaCy parse, two from a
@@ -26,7 +31,9 @@ writers use all of them, so a document is unusual only when it falls outside the
 this column, so a higher score always means more LLM-like.
 
 Inline code becomes the placeholder noun `code`, so the sentence still parses, and word counts
-skip it, as the paper's do.
+skip it, as the paper's do. `measure.py` also drops markdown heading, list and quote markers
+and bold, and starts a sentence at each such block and after each blank line. `baseline.py`
+parses its documents without those two markdown steps.
 
 Dependency length bins sentences by word count (1–5, 6–10, 11–15, 16–20, 21–30; longer ones
 are left out), takes each bin's mean arc length, and weights the bins by the share of arcs
@@ -49,29 +56,41 @@ encoded once and each extra question costs only its own tokens
 ```bash
 pip install strands-decider spacy wordfreq
 python -m spacy download en_core_web_trf
+python -m spacy download en_core_web_sm
 ```
 
-The default parser is `en_core_web_trf`, the one the paper used. It needs a torch that still
-has `torch.jit.script`: it loads with torch 2.8.0 and fails with 2.16.0. Rates from two parsers
-are not comparable, so the scripts warn when a document's parser differs from the baseline's.
-`--spacy-model en_core_web_sm` with a baseline built the same way is the light option.
+The shipped baseline was parsed with `en_core_web_trf`, the one the paper used, and
+`baseline.py`, `eval/run_eval.py` and `eval/human_vs_ai.py` default to it. It needs a torch
+that still has `torch.jit.script`: it loads with torch 2.8.0 and fails with 2.16.0. Rates from
+two parsers are not comparable, so the scripts warn when a document's parser differs from the
+baseline's. `measure.py` defaults to `en_core_web_sm`, the light parser the skill installs:
+pass `--spacy-model en_core_web_trf` to compare a document with the shipped baseline, or build
+a baseline with `en_core_web_sm`.
 
 ## Run
 
 ```bash
-strands-decider serve StrandsAgents/strands-decider-E4B-gemma4-v2-2611 --port 8099
-python examples/complexity_measures/measure.py                       # scores sample.txt
-python examples/complexity_measures/measure.py your_document.txt --show-hits
-python examples/complexity_measures/measure.py your_document.txt --no-decider  # parse-only
+python skills/deslopping-text/scripts/measure.py examples/complexity_measures/sample.txt
+python skills/deslopping-text/scripts/measure.py your_document.txt --show-hits
+python skills/deslopping-text/scripts/measure.py your_document.txt --no-decider  # parse-only
 ```
 
-`STRANDS_DECIDER_URL` overrides the endpoint (default `http://127.0.0.1:8099`).
+The two decider checks run through `strands-decider ask`, which loads the model on each call
+and can take minutes. `--no-decider` skips them and runs only the parse-based checks, in
+seconds. `--decider-url URL` uses a running `strands-decider serve` instead. `ask` uses
+`StrandsAgents/strands-decider-E2B-gemma4-v2-2611` unless `--model` names another; the shipped
+baseline's decider features and the cutoffs below are for E4B, which you can serve with
+`strands-decider serve StrandsAgents/strands-decider-E4B-gemma4-v2-2611 --port 8099` and use
+with `--decider-url http://127.0.0.1:8099`.
+
+To have an agent run the score, fix and rescore loop, point it at
+[`skills/deslopping-text/SKILL.md`](../../skills/deslopping-text/SKILL.md).
 
 ## The human baseline
 
-`baselines/wikitext103.json` holds 121 Wikipedia articles from the test and validation splits
-of [WikiText-103](https://huggingface.co/datasets/Salesforce/wikitext) (Good and Featured
-articles, released 2016, 385k words), parsed with `en_core_web_trf`. It stores the
+`skills/deslopping-text/scripts/baselines/wikitext103.json` holds 121 Wikipedia articles from
+the test and validation splits of [WikiText-103](https://huggingface.co/datasets/Salesforce/wikitext)
+(Good and Featured articles, released 2016, 385k words), parsed with `en_core_web_trf`. It stores the
 dependency-length bin weights, every article's rates, and the 6,895 lemmas the corpus uses more
 often as a noun than as a verb (the denominal-verb prefilter). Rebuild it, or build one for
 your own genre from human-written files, with `baseline.py` (81 seconds on an M4 Pro):
@@ -81,13 +100,14 @@ pip install pyarrow
 python examples/complexity_measures/baseline.py --build-ngrams   # once, see below
 python examples/complexity_measures/baseline.py
 python examples/complexity_measures/baseline.py docs/*.md --name design-docs --no-ngrams \
-    --out examples/complexity_measures/baselines/design-docs.json
-python examples/complexity_measures/measure.py your_document.txt \
-    --baseline examples/complexity_measures/baselines/design-docs.json
+    --out skills/deslopping-text/scripts/baselines/design-docs.json
+python skills/deslopping-text/scripts/measure.py your_document.txt \
+    --baseline skills/deslopping-text/scripts/baselines/design-docs.json
 ```
 
 **The n-gram reference** is built locally rather than shipped (48 MB): `--build-ngrams` counts
-the first 20M words of WikiText-103's training split into `baselines/wikitext103-ngrams.npz`.
+the first 20M words of WikiText-103's training split into
+`skills/deslopping-text/scripts/baselines/wikitext103-ngrams.npz`.
 It skips training articles titled like a baseline article, because the training split repeats
 one of them ("The Hustler ( film )"): against a reference that held it, that article had no
 unattested pairs at all. The build downloads one 157 MB file into
@@ -123,7 +143,7 @@ decider columns from the shipped file:
 
 ```bash
 python examples/complexity_measures/baseline.py \
-    --decider-from examples/complexity_measures/baselines/wikitext103.json
+    --decider-from skills/deslopping-text/scripts/baselines/wikitext103.json
 ```
 
 It stops if that file scored other documents or used another parser or noun-lemma prefilter.
@@ -238,8 +258,55 @@ Output for `sample.txt` with `--no-decider`, trimmed:
   additions, not the paper's. Reading load sums hits with the hand-picked weights in
   `LOAD_WEIGHTS`.
 
-With `--show-hits` the script also prints each flagged sentence with the candidate that
-raised the flag, so you can judge the rules, the prompt and the threshold yourself.
+With `--show-hits` the script also prints each flagged sentence with its reasons, and the
+rare words, so you can judge the rules, the prompts and the thresholds yourself.
+
+## Review a pull request
+
+`review_pr.py` scores the docs and comments a GitHub PR adds or changes:
+
+```bash
+python skills/deslopping-text/scripts/review_pr.py https://github.com/OWNER/REPO/pull/123
+```
+
+It writes `readability-report/report.md` and `report.json`. It reads the PR with the `gh`
+CLI and never writes to it.
+
+It scores the PR description, section by section, and the prose in every changed file. Each
+file type has its own extractor in `skills/deslopping-text/scripts/extractors/`:
+
+| Module | Files | What it reads |
+| --- | --- | --- |
+| `python_docs.py` | `.py` | docstrings, `#` comment blocks |
+| `c_comments.py` | C, C++, CUDA, Rust, Go, Java, Kotlin, Swift, JS, TS, CSS, proto, and similar | `//` and `/* */` blocks, JSDoc, Rust docs |
+| `shell_comments.py` | `.sh` | `#` comment blocks |
+| `yaml_comments.py` | `.yml`, GitHub workflows | `#` comment blocks |
+| `dockerfile_comments.py` | `Dockerfile` | `#` comment blocks |
+| `hash_comments.py` | TOML, INI, Terraform, Ruby, Perl, R, Makefile, CMake, Nix, and similar | `#` comment blocks |
+| `dash_comments.py` | SQL, Lua, Haskell | `--` comment blocks |
+| `html_comments.py` | HTML, XML, SVG, Vue, Svelte | `<!-- -->` comments |
+| `markdown_sections.py` | `.md` | one block per heading |
+| `mdx_sections.py` | `.mdx` | one block per heading, without imports, exports and `{expressions}` |
+| `plain_text.py` | `.txt`, `.rst`, `.adoc`, `README` | one block per heading |
+| `notebook_cells.py` | `.ipynb` | markdown cells, code-cell comments |
+| `patch_files.py` | `.patch`, `.diff` | the patch message, and prose in the added lines |
+| `fallback.py` | any other text file | the whole file if it is prose, else prose-like comment blocks |
+
+`fallback.py` skips binaries, lockfiles, data files (`.json`, `.csv`) and `LICENSE` files.
+
+Only blocks of at least 25 words (`--min-words`) are checked, so one-line comments are left
+out. The decider check runs through `strands-decider ask` by default. `--no-decider` skips it.
+To add a file type, write a module with `SUFFIXES`, `NAMES` and `extract(source)`, and add it
+to `EXTRACTORS` in `extractors/__init__.py`.
+
+Not read yet:
+
+- **Markdown tables.** They are dropped, even when their cells hold full sentences, such as a
+  configuration table with a description column. That prose is not scored.
+- **Commit messages.** Only the PR description is read.
+- **String literals**, such as error messages and CLI help text.
+- **Block comments in Lua (`--[[ ]]`) and Haskell (`{- -}`)**, and `<script>` comments in
+  Vue and Svelte files.
 
 ## Caveats
 

@@ -1,5 +1,8 @@
 """Build the human baseline that `measure.py` compares documents against.
 
+`measure.py` and `ngrams.py` are in `skills/deslopping-text/scripts/`, and the baseline and the
+n-gram reference go in its `baselines/` folder by default.
+
 With no arguments, the script downloads the test and validation splits of WikiText-103
 (Wikipedia Good and Featured articles, released 2016, before LLM-written text) from the Hugging
 Face Hub and scores every article. Pass your own files to build a baseline for another genre,
@@ -7,7 +10,7 @@ such as human-written design docs:
 
     python examples/complexity_measures/baseline.py                      # WikiText-103
     python examples/complexity_measures/baseline.py docs/*.md --name design-docs \\
-        --out examples/complexity_measures/baselines/design-docs.json
+        --out skills/deslopping-text/scripts/baselines/design-docs.json
 
 The output holds the share of dependency arcs in each sentence-length bin (the weights the
 paper standardizes dependency length with) and every document's rates, sorted, so
@@ -39,7 +42,9 @@ from typing import Any
 import spacy
 from spacy.tokens import Doc
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(
+    0, str(Path(__file__).resolve().parents[2] / "skills" / "deslopping-text" / "scripts")
+)
 
 from measure import (
     BASELINE,

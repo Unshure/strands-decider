@@ -1,4 +1,5 @@
-"""Offline tests for examples/complexity_measures, on real spaCy parses and a stub decider.
+"""Offline tests for examples/complexity_measures and the scorer it uses from
+skills/deslopping-text/scripts, on real spaCy parses and a stub decider.
 
 They pin the object-relative and noun-compound rules, the paper's dependency-length bins and
 the comparison against a human baseline. Skipped when spaCy or `en_core_web_sm` is missing.
@@ -7,6 +8,7 @@ the comparison against a human baseline. Skipped when spaCy or `en_core_web_sm` 
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -16,8 +18,12 @@ import pytest
 spacy = pytest.importorskip("spacy")
 np = pytest.importorskip("numpy")
 
-from examples.complexity_measures import measure as m  # noqa: E402
-from examples.complexity_measures import ngrams as ng  # noqa: E402
+sys.path.insert(
+    0, str(Path(__file__).resolve().parents[1] / "skills" / "deslopping-text" / "scripts")
+)
+
+import measure as m  # noqa: E402
+import ngrams as ng  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -29,13 +35,15 @@ def nlp() -> Any:
 
 
 class StubDecider:
-    """Says yes to every question and records each request."""
+    """Says yes to every question and records each request. `judge` is the server client's."""
+
+    judge = m.HttpDecider.judge
 
     def __init__(self) -> None:
-        self.requests: list[tuple[str, list[str]]] = []
+        self.requests: list[tuple[str, list[dict[str, Any]]]] = []
 
     def ask(self, state: str, questions: Mapping[str, dict[str, Any]]) -> dict[str, Any]:
-        self.requests.append((state, list(questions)))
+        self.requests.append((state, list(questions.values())))
         return {key: {"type": "noul", "noul": 1.0} for key in questions}
 
 
@@ -102,7 +110,10 @@ def test_measure_asks_one_request_per_sentence(nlp: Any) -> None:
     decider = StubDecider()
     counts = m.measure(nlp("The function swallows the error. It returns."), decider)
     assert len(decider.requests) == 2
-    assert all(any(k.startswith("den:") for k in keys) for _, keys in decider.requests)
+    assert all(
+        any("noun being used as a verb" in q["instructions"] for q in questions)
+        for _, questions in decider.requests
+    )
     assert counts.denominal_verbs == 2
     assert counts.inanimate_animate_pairs is not None
 

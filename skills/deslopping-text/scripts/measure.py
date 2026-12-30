@@ -33,23 +33,26 @@ Hybrid (parse surfaces candidates, decider judges them):
   people, organizations, places and events are skipped.
 
 Inline-code spans become the placeholder `code`, which the parse sees but word counts skip.
+Markdown heading, list and quote markers and bold are dropped, and each such block starts a
+sentence (`strip_markdown`).
 
 One decider request per sentence, batching every `noul` question that sentence raises, so the
-state is read once ([designs/inference.md](../../designs/inference.md#asking-many-questions-is-nearly-free)).
-`--no-decider` skips the two hybrid features.
+state is read once ([designs/inference.md](../../../designs/inference.md#asking-many-questions-is-nearly-free)).
 
 The report has `size`, raw `totals`, `rates` in the paper's units (per 1k words or per 1k
 sentences), `human_comparison` (each rate against the human baseline in
-`baselines/wikitext103.json`, built by `baseline.py`), and `distance_from_human`, the mean of
-those comparisons in standard deviations. **Flesch Reading Ease**, **reading load** and
-`overall_difficulty` are this example's own additions, not the paper's.
+`baselines/wikitext103.json`, built by `examples/complexity_measures/baseline.py`), and
+`distance_from_human`, the mean of those comparisons in standard deviations. **Flesch Reading
+Ease**, **reading load** and `overall_difficulty` are this example's own additions, not the
+paper's.
 
-Start a server, then run the script:
+Run it on a file:
 
-    strands-decider serve StrandsAgents/strands-decider-E4B-gemma4-v2-2611 --port 8099
-    python examples/complexity_measures/measure.py
+    python skills/deslopping-text/scripts/measure.py your_document.md --show-hits
 
-`STRANDS_DECIDER_URL` overrides the endpoint (default http://127.0.0.1:8099).
+The decider questions run through `strands-decider ask`, which loads the model for each call.
+`--no-decider` skips them and runs only the parse-based checks, in seconds. `--decider-url`
+uses a running `strands-decider serve` instead (`STRANDS_DECIDER_URL` sets the default).
 """
 
 from __future__ import annotations
@@ -60,15 +63,18 @@ import json
 import os
 import re
 import statistics
+import subprocess
 import sys
 import urllib.error
 import urllib.request
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import accumulate, pairwise
 from pathlib import Path
 from typing import Any
 
 import spacy
+from spacy.language import Language
 from spacy.tokens import Doc, Span, Token
 
 try:
@@ -81,6 +87,8 @@ try:
 except ImportError:  # run as a script, or imported with this directory on sys.path
     from ngrams import NgramModel, NgramScore, sentences
 
+
+DEFAULT_MODEL = "StrandsAgents/strands-decider-E2B-gemma4-v2-2611"
 
 INANIMATE_PRESENT = 0.5
 """The inanimate-subject question's cutoff, for `E4B-gemma4-v2-2611`. On 104 hand-labelled
@@ -156,10 +164,74 @@ def mark_placeholders(doc: Doc, starts: Sequence[int]) -> Doc:
     return doc
 
 
+_BLOCK_START = re.compile(r"^[ \t]*(?:#{1,6}[ \t]+|[-*+][ \t]+|\d+[.)][ \t]+|>[ \t]?)")
+"""The marker that opens a markdown heading, list item or blockquote line."""
+
+_BOLD = re.compile(r"(\*\*|__)(.+?)\1")
+
+
+def strip_markdown(text: str) -> str:
+    """Drop heading, list and quote markers and bold, and start each such block a paragraph.
+
+    spaCy does not know markdown. Without this, a heading with no full stop runs into the
+    sentence after it, and a bullet such as `- **The build.**` runs into the end of the bullet
+    before it. Each merge invents long dependency arcs that the prose does not have. The blank
+    line put before every block is a paragraph break, which `markdown_paragraphs` turns into a
+    sentence boundary. Single newlines inside a paragraph stay, so hard-wrapped prose is not cut.
+    """
+    lines = []
+    for line in _BOLD.sub(r"\2", text).split("\n"):
+        line, starts_block = _BLOCK_START.subn("", line, count=1)
+        if starts_block:
+            lines.append("")
+        lines.append(line)
+    return "\n".join(lines)
+
+
+_MARK = "\x00"
+"""Put in front of each placeholder while `strip_markdown` runs, to find its offset after."""
+
+
+def _prepare(text: str) -> tuple[str, list[int]]:
+    """`prepare(text)`, and the character offset of each inline-code placeholder in it."""
+    clean, starts = strip_inline_code(strip_fenced_code(text.replace(_MARK, "")))
+    bounds = [0, *starts, len(clean)]
+    marked = _MARK.join(clean[a:b] for a, b in pairwise(bounds))
+    pieces = strip_markdown(marked).split(_MARK)
+    return "".join(pieces), list(accumulate(len(p) for p in pieces[:-1]))
+
+
+def prepare(text: str) -> str:
+    """Every preprocessing step, in order: fenced code, inline code, then markdown markers."""
+    return _prepare(text)[0]
+
+
 def parse(nlp: Any, text: str) -> Doc:
-    """Parse markdown `text` with code blocks dropped and inline code replaced."""
-    clean, starts = strip_inline_code(strip_fenced_code(text))
+    """Parse markdown `text` after `prepare`, with the inline-code placeholders marked."""
+    clean, starts = _prepare(text)
     return mark_placeholders(nlp(clean), starts)
+
+
+@Language.component("markdown_paragraphs")
+def markdown_paragraphs(doc: Doc) -> Doc:
+    """Start a sentence after every paragraph break, before the parser picks the rest."""
+    for tok in doc[1:]:
+        prev = doc[tok.i - 1]
+        if prev.is_space and prev.text.count("\n") >= 2 and not tok.is_space:
+            tok.is_sent_start = True
+    return doc
+
+
+def load_nlp(name: str) -> Language:
+    """The spaCy pipeline with `markdown_paragraphs` in front of the parser."""
+    try:
+        nlp = spacy.load(name)
+    except OSError as exc:
+        raise SystemExit(
+            f"spaCy model '{name}' is not installed. Run:\n    python -m spacy download {name}"
+        ) from exc
+    nlp.add_pipe("markdown_paragraphs", before="parser")
+    return nlp
 
 
 INANIMATE_PRONOUNS = frozenset({"it", "this", "that", "these", "those", "which"})
@@ -287,6 +359,17 @@ def is_stacked_compound_head(tok: Token) -> bool:
     if tok.dep_ == "compound" or not any(c.dep_ == "compound" for c in tok.children):
         return False
     return _compound_nouns(tok) >= 3
+
+
+def _compound_chain(tok: Token) -> str:
+    """The words of a compound chain headed by `tok`, in text order."""
+    chain, stack = [tok], [tok]
+    while stack:
+        for child in stack.pop().children:
+            if child.dep_ == "compound":
+                chain.append(child)
+                stack.append(child)
+    return " ".join(t.text for t in sorted(chain, key=lambda t: t.i))
 
 
 def surprisal(tok: Token) -> float | None:
@@ -444,6 +527,79 @@ class HttpDecider:
             ) from exc
         return payload["answers"]
 
+    def judge(self, found: Sequence[Candidate]) -> list[float]:
+        """The yes-probability of each candidate: one request per sentence, with its questions."""
+        scores: list[float] = [0.0] * len(found)
+        by_sent: dict[int, list[int]] = {}
+        for i, c in enumerate(found):
+            by_sent.setdefault(c.sent.start, []).append(i)
+        for indexes in by_sent.values():
+            answers = self.ask(
+                found[indexes[0]].sent.text, {str(i): found[i].question for i in indexes}
+            )
+            for i in indexes:
+                scores[i] = answers[str(i)]["noul"]
+        return scores
+
+
+def _key(c: Candidate) -> tuple[str, str]:
+    return " ".join(c.sent.text.split()), c.question["instructions"]
+
+
+class AskDecider:
+    """Answers candidates with the `strands-decider ask` CLI. No server needed.
+
+    Each `ask` call loads the model, which takes about 20 s on an Apple laptop, so the
+    candidates go in as few calls as possible. The state is a numbered list of the sentences,
+    and each question names its sentence. `chunk` caps the questions per call, to stay inside
+    the model's context.
+    """
+
+    def __init__(
+        self, model: str = DEFAULT_MODEL, device: str | None = None, chunk: int = 150
+    ) -> None:
+        self.model, self.device, self.chunk = model, device, chunk
+
+    def judge(self, found: Sequence[Candidate]) -> list[float]:
+        # The same question about the same sentence is asked once, however often it appears.
+        unique: dict[tuple[str, str], int] = {}
+        firsts: list[Candidate] = []
+        for c in found:
+            if _key(c) not in unique:
+                unique[_key(c)] = len(firsts)
+                firsts.append(c)
+        scores: list[float] = []
+        for start in range(0, len(firsts), self.chunk):
+            scores += self._call(firsts[start : start + self.chunk])
+        return [scores[unique[_key(c)]] for c in found]
+
+    def _call(self, batch: Sequence[Candidate]) -> list[float]:
+        numbers: dict[str, int] = {}
+        for c in batch:
+            numbers.setdefault(" ".join(c.sent.text.split()), len(numbers) + 1)
+        state = "\n".join(f"Sentence {n}: {text}" for text, n in numbers.items())
+        cmd = ["strands-decider", "ask", self.model, "--state", state, "--json"]
+        if self.device:
+            cmd += ["--device", self.device]
+        for c in batch:
+            n = numbers[" ".join(c.sent.text.split())]
+            q = c.question
+            cmd += [
+                "--noul",
+                f"In sentence {n}: {q['instructions']} "
+                f"Yes if {q['criteria']['true']}. No if {q['criteria']['false']}.",
+            ]
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True)
+        except FileNotFoundError as exc:
+            raise SystemExit(
+                "`strands-decider` is not on PATH: pip install strands-decider"
+            ) from exc
+        if result.returncode:
+            raise SystemExit(f"strands-decider ask failed: {result.stderr.strip()[-2000:]}")
+        answers = json.loads(result.stdout)["answers"]
+        return [answers[f"noul_{i}"]["noul"] for i in range(len(batch))]
+
 
 # --------------------------------------------------------------------------- aggregate
 
@@ -468,33 +624,52 @@ class Counts:
     inanimate_animate_pairs: int | None = None
     ngram: NgramScore | None = None  # None without an n-gram reference
     hits: dict[str, list[str]] = field(default_factory=dict)
+    flags: list[Flag] = field(default_factory=list)
 
     @property
     def object_relative_clauses(self) -> int:
         return self.orc_with_relativizer + self.orc_without_relativizer
 
 
+@dataclass(frozen=True)
+class Flag:
+    """One flagged construction: what kind, the sentence it is in, and the words involved."""
+
+    kind: str
+    sentence: str
+    detail: str
+
+
+LONG_DEP_FLAG = 3
+"""A sentence with at least this many long-arc tokens is flagged as a long-dependency sentence."""
+
+
 def _record(counts: Counts, kind: str, example: str) -> None:
     counts.hits.setdefault(kind, []).append(example)
 
 
+def _flag(counts: Counts, kind: str, sent: Span, detail: str) -> None:
+    counts.flags.append(Flag(kind, " ".join(sent.text.split()), detail))
+
+
 def measure(
     doc: Doc,
-    decider: HttpDecider | None,
+    decider: HttpDecider | AskDecider | None,
     inanimate_threshold: float = INANIMATE_PRESENT,
     denominal_threshold: float = DENOMINAL_PRESENT,
     noun_lemmas: frozenset[str] | None = None,
     ngrams: NgramModel | None = None,
+    ask_inanimate: bool = True,
 ) -> Counts:
     """Count every feature in `doc`. With `decider=None` the two hybrid features stay None,
     and with `ngrams=None` the two n-gram features do.
 
     `noun_lemmas` limits denominal-verb candidates to verbs with those lemmas. Inline-code
     placeholders marked by `parse` are left out of word counts, surprisal and n-grams.
+    `ask_inanimate=False` skips only the inanimate-subject check, for text such as docstrings
+    where "Returns the..." is normal style.
     """
     counts = Counts(tokens=len(doc), sentences=sum(1 for _ in doc.sents))
-    if decider is not None:
-        counts.denominal_verbs = counts.inanimate_animate_pairs = 0
     placeholders = doc.user_data.get("placeholders", set())
     if ngrams is not None:
         skip = frozenset(doc[i].idx for i in placeholders)
@@ -507,10 +682,11 @@ def measure(
             counts.dep_bin_lengths[index] += total
             counts.dep_bin_arcs[index] += arcs
 
+        far: list[Token] = []
         for tok in sent:
             if tok.dep_ != "ROOT" and tok.head != tok:
                 if abs(tok.i - tok.head.i) >= LONG_DEP_ARC:
-                    counts.long_dep_tokens += 1
+                    far.append(tok)
             if tok.dep_ == "relcl":
                 kind = object_relative(tok)
                 if kind == "with":
@@ -519,9 +695,11 @@ def measure(
                     counts.orc_without_relativizer += 1
                 if kind is not None:
                     _record(counts, f"object_relative_{kind}", sent.text.strip())
+                    _flag(counts, "object_relative", sent, f"{tok.head.text} … {tok.text}")
             if is_stacked_compound_head(tok):
                 counts.stacked_noun_compounds += 1
                 _record(counts, "stacked_compound", sent.text.strip())
+                _flag(counts, "stacked_compound", sent, _compound_chain(tok))
             if tok.i in placeholders:
                 continue
             if not (tok.is_punct or tok.is_space):
@@ -535,34 +713,80 @@ def measure(
                 counts.surprisal_tokens += 1
                 if s >= RARE_SURPRISAL:
                     counts.rare_word_tokens += 1
+                    _record(counts, "rare_word", tok.text)
 
-        if decider is None:
-            continue
-        verbs = denominal_candidates(sent, noun_lemmas)
-        pairs = inanimate_candidates(sent)
-        if not verbs and not pairs:
-            continue
-
-        questions: dict[str, dict[str, Any]] = {}
-        for i, v in enumerate(verbs):
-            questions[f"den:{i}"] = denominal_question(v)
-        for i, (v, s) in enumerate(pairs):
-            questions[f"ani:{i}"] = inanimate_question(v, s)
-
-        answers = decider.ask(sent.text, questions)
-        for i, v in enumerate(verbs):
-            if answers[f"den:{i}"]["noul"] >= denominal_threshold:
-                _record(counts, "denominal", f"{v.text!r} in: {sent.text.strip()}")
-        for i, (v, s) in enumerate(pairs):
-            if answers[f"ani:{i}"]["noul"] >= inanimate_threshold:
-                _record(
-                    counts, "inanimate_animate", f"{s.text!r} / {v.text!r} in: {sent.text.strip()}"
-                )
+        counts.long_dep_tokens += len(far)
+        if len(far) >= LONG_DEP_FLAG:
+            words = [t for t in far if not t.is_punct]
+            pairs = ", ".join(f"{t.text} -> {t.head.text}" for t in words)
+            if len(words) < len(far):
+                pairs += f", and {len(far) - len(words)} punctuation marks"
+            _flag(
+                counts, "long_dependency", sent, f"{len(far)} words far from their head ({pairs})"
+            )
 
     if decider is not None:
-        counts.denominal_verbs = len(counts.hits.get("denominal", []))
-        counts.inanimate_animate_pairs = len(counts.hits.get("inanimate_animate", []))
+        found = candidates(doc, ask_inanimate, noun_lemmas)
+        apply_answers(counts, found, decider.judge(found), inanimate_threshold, denominal_threshold)
     return counts
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """One yes/no question for the decider about one word or pair in one sentence."""
+
+    kind: str  # "denominal" or "inanimate_animate"
+    sent: Span
+    question: dict[str, Any]
+    detail: str
+    example: str
+
+
+def candidates(
+    doc: Doc, ask_inanimate: bool = True, noun_lemmas: frozenset[str] | None = None
+) -> list[Candidate]:
+    """Every decider question `doc` raises, in text order.
+
+    `noun_lemmas` limits denominal-verb candidates as in `measure`.
+    """
+    found: list[Candidate] = []
+    for sent in doc.sents:
+        text = sent.text.strip()
+        for v in denominal_candidates(sent, noun_lemmas):
+            found.append(
+                Candidate(
+                    "denominal", sent, denominal_question(v), v.text, f"{v.text!r} in: {text}"
+                )
+            )
+        if ask_inanimate:
+            for v, subj in inanimate_candidates(sent):
+                found.append(
+                    Candidate(
+                        "inanimate_animate",
+                        sent,
+                        inanimate_question(v, subj),
+                        f"{subj.text} {v.text}",
+                        f"{subj.text!r} / {v.text!r} in: {text}",
+                    )
+                )
+    return found
+
+
+def apply_answers(
+    counts: Counts,
+    found: Sequence[Candidate],
+    scores: Sequence[float],
+    inanimate_threshold: float = INANIMATE_PRESENT,
+    denominal_threshold: float = DENOMINAL_PRESENT,
+) -> None:
+    """Record every candidate the decider said yes to, and recount the two decider features."""
+    cutoff = {"inanimate_animate": inanimate_threshold, "denominal": denominal_threshold}
+    for c, score in zip(found, scores, strict=True):
+        if score >= cutoff[c.kind]:
+            _record(counts, c.kind, c.example)
+            _flag(counts, c.kind, c.sent, c.detail)
+    counts.denominal_verbs = len(counts.hits.get("denominal", []))
+    counts.inanimate_animate_pairs = len(counts.hits.get("inanimate_animate", []))
 
 
 def standardized_dependency_length(counts: Counts, weights: Sequence[float]) -> float | None:
@@ -688,9 +912,9 @@ def compare(doc_rates: Mapping[str, float | None], baseline: Mapping[str, Any]) 
     }
 
 
-def reading_load(counts: Counts) -> float:
+def reading_load(counts: Counts, weights: Mapping[str, float] = LOAD_WEIGHTS) -> float:
     """Weighted sum of per-feature hits. Features the run skipped count as zero."""
-    return sum(LOAD_WEIGHTS[name] * (getattr(counts, name) or 0) for name in LOAD_WEIGHTS)
+    return sum(weights[name] * (getattr(counts, name) or 0) for name in weights)
 
 
 def overall_difficulty(flesch: float, load_per_100_words: float) -> float:
@@ -705,11 +929,15 @@ def overall_difficulty(flesch: float, load_per_100_words: float) -> float:
     return (flesch_part + load_part) / 2.0
 
 
-def report(counts: Counts, baseline: Mapping[str, Any] | None = None) -> dict[str, Any]:
+def report(
+    counts: Counts,
+    baseline: Mapping[str, Any] | None = None,
+    weights: Mapping[str, float] = LOAD_WEIGHTS,
+) -> dict[str, Any]:
     baseline = baseline if baseline is not None else load_baseline()
     doc_rates = rates(counts, baseline["dependency_length_bin_weights"])
     words = max(counts.words, 1)
-    load = reading_load(counts)
+    load = reading_load(counts, weights)
     flesch = flesch_reading_ease(counts.words, counts.sentences, counts.syllables)
     comparison = compare(doc_rates, baseline)
     return {
@@ -744,48 +972,53 @@ def report(counts: Counts, baseline: Mapping[str, Any] | None = None) -> dict[st
 # --------------------------------------------------------------------------- cli
 
 
-SAMPLE = Path(__file__).with_name("sample.txt")
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("document", nargs="?", type=Path, default=SAMPLE)
+    parser.add_argument("document", type=Path, help="the text or markdown file to score")
     parser.add_argument(
         "--spacy-model",
-        default=SPACY_MODEL,
-        help="spaCy model name; match the baseline's (en_core_web_sm is smaller, rougher)",
+        default="en_core_web_sm",
+        help=f"spaCy model name; the baseline was built with {SPACY_MODEL} (more accurate, heavier)",
     )
     parser.add_argument("--baseline", type=Path, default=BASELINE, help="human baseline JSON")
-    parser.add_argument(
-        "--no-decider", action="store_true", help="skip the two decider-judged features"
-    )
     parser.add_argument("--show-hits", action="store_true", help="print each flagged sentence")
+    parser.add_argument(
+        "--no-decider", action="store_true", help="skip the two decider checks (no model needed)"
+    )
+    parser.add_argument("--model", default=DEFAULT_MODEL, help="decider model for `ask`")
+    parser.add_argument("--device", help="passed to `strands-decider ask --device`")
+    parser.add_argument(
+        "--decider-url", help="use a running `strands-decider serve` here instead of `ask`"
+    )
     args = parser.parse_args(argv)
 
-    try:
-        nlp = spacy.load(args.spacy_model)
-    except OSError as exc:
-        raise SystemExit(
-            f"spaCy model '{args.spacy_model}' is not installed. Run:\n"
-            f"    python -m spacy download {args.spacy_model}"
-        ) from exc
+    decider: HttpDecider | AskDecider | None = None
+    if args.decider_url:
+        decider = HttpDecider(args.decider_url)
+    elif not args.no_decider:
+        decider = AskDecider(args.model, args.device)
 
+    nlp = load_nlp(args.spacy_model)
     baseline = load_baseline(args.baseline)
     warn_if_parser_differs(args.spacy_model, baseline)
     doc = parse(nlp, args.document.read_text())
     counts = measure(
         doc,
-        None if args.no_decider else HttpDecider(),
+        decider,
         noun_lemmas=frozenset(baseline["noun_lemmas"].split()),
         ngrams=load_ngrams(baseline, args.baseline),
     )
     print(json.dumps(report(counts, baseline), indent=2))
 
     if args.show_hits:
-        for kind, examples in counts.hits.items():
-            print(f"\n--- {kind} ({len(examples)}) ---")
-            for example in examples:
-                print(f"  {example}")
+        by_sentence: dict[str, list[str]] = {}
+        for f in counts.flags:
+            by_sentence.setdefault(f.sentence, []).append(f"{f.kind}: {f.detail}")
+        print(f"\n--- flagged sentences ({len(by_sentence)}) ---")
+        for sentence, reasons in by_sentence.items():
+            print(f"\n{sentence}\n  => {'; '.join(reasons)}")
+        rare = sorted({w.lower() for w in counts.hits.get("rare_word", [])})
+        print(f"\n--- rare words ({len(rare)}) ---\n{', '.join(rare)}")
     return 0
 
 

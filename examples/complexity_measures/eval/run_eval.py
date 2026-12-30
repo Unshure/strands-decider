@@ -1,4 +1,4 @@
-"""Evaluate `measure.py` against a labelled set of before/after pairs.
+"""Evaluate `skills/deslopping-text/scripts/measure.py` against a labelled set of before/after pairs.
 
 Each line of `dataset.jsonl` is one pair:
 
@@ -24,10 +24,8 @@ import json
 import sys
 from pathlib import Path
 
-import spacy
-
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE.parents[2] / "skills" / "deslopping-text" / "scripts"))
 
 from measure import (  # noqa: E402
     SPACY_MODEL,
@@ -35,6 +33,7 @@ from measure import (  # noqa: E402
     NgramModel,
     load_baseline,
     load_ngrams,
+    load_nlp,
     measure,
     parse,
     report,
@@ -75,14 +74,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    try:
-        nlp = spacy.load(args.spacy_model)
-    except OSError as exc:
-        raise SystemExit(
-            f"spaCy model '{args.spacy_model}' is not installed. Run:\n"
-            f"    python -m spacy download {args.spacy_model}"
-        ) from exc
-
+    nlp = load_nlp(args.spacy_model)
     baseline = load_baseline()
     warn_if_parser_differs(args.spacy_model, baseline)
     decider = None if args.no_decider else HttpDecider()

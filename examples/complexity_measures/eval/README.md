@@ -90,20 +90,6 @@ scores do not follow these edits, not that the edits made the text harder. The d
 leaves fewer edits tied (6 against 35 for `relative_difficulty`), and against its reference
 the edits no longer add significantly more unattested pairs.
 
-## Rechecking the hand labels
-
-`check_labels.py` reruns the current decider questions, cutoffs and object-relative rule on
-the hand-labelled candidates in [`labels/`](labels/README.md) and prints how they agree:
-recall, precision (unclear labels counted as wrong, then as right) and ROC AUC for denominal
-verbs and inanimate subjects, and how many labelled object-relative hits the rule still
-counts. Run it after changing a question, a cutoff, the decider model or the rule; the
-README's precision figures come from these labels.
-
-```bash
-python examples/complexity_measures/eval/check_labels.py                 # needs a decider server
-python examples/complexity_measures/eval/check_labels.py --no-decider    # the rule only
-```
-
 ## Adding a pair
 
 1. Drop the two documents into `data/` under names that describe them.

@@ -192,7 +192,8 @@ The paper has no Wikipedia line for these two features, so the essay figures are
 human reference, from a different genre.
 
 Precision is given as a range: the low end counts hits labelled unclear as wrong, the high end
-as right. The labels come from one reader, not trained annotators.
+as right. The labels come from one reader, not trained annotators, and are not kept in the
+repository, since scoring a document does not need them.
 
 - **Denominal verbs.** On 407 WikiText verb uses inside the prefilter, labelled positive from
   Clark & Clark's denominal verbs ([Noun2Verb data](https://github.com/jadeleiyu/noun2verb))

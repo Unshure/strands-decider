@@ -44,6 +44,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -53,6 +54,7 @@ from pathlib import Path
 from typing import Any
 
 import spacy
+from spacy.language import Language
 from spacy.tokens import Doc, Span, Token
 
 try:
@@ -60,6 +62,8 @@ try:
 except ImportError:
     zipf_frequency = None
 
+
+DEFAULT_MODEL = "StrandsAgents/strands-decider-E2B-gemma4-v2-2611"
 
 PRESENT = 0.5
 """A `noul` score at or above this counts as a positive hit. Tune on your data."""
@@ -90,6 +94,57 @@ def strip_inline_code(text: str) -> str:
     A short known English noun keeps sentence grammar intact without any of that distortion.
     """
     return _INLINE_CODE.sub("code", text)
+
+
+_BLOCK_START = re.compile(r"^[ \t]*(?:#{1,6}[ \t]+|[-*+][ \t]+|\d+[.)][ \t]+|>[ \t]?)")
+"""The marker that opens a markdown heading, list item or blockquote line."""
+
+_BOLD = re.compile(r"(\*\*|__)(.+?)\1")
+
+
+def strip_markdown(text: str) -> str:
+    """Drop heading, list and quote markers and bold, and start each such block a paragraph.
+
+    spaCy does not know markdown. Without this, a heading with no full stop runs into the
+    sentence after it, and a bullet such as `- **The build.**` runs into the end of the bullet
+    before it. Each merge invents long dependency arcs that the prose does not have. The blank
+    line put before every block is a paragraph break, which `markdown_paragraphs` turns into a
+    sentence boundary. Single newlines inside a paragraph stay, so hard-wrapped prose is not cut.
+    """
+    lines = []
+    for line in _BOLD.sub(r"\2", text).split("\n"):
+        line, starts_block = _BLOCK_START.subn("", line, count=1)
+        if starts_block:
+            lines.append("")
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def prepare(text: str) -> str:
+    """Every preprocessing step, in order: fenced code, inline code, then markdown markers."""
+    return strip_markdown(strip_inline_code(strip_fenced_code(text)))
+
+
+@Language.component("markdown_paragraphs")
+def markdown_paragraphs(doc: Doc) -> Doc:
+    """Start a sentence after every paragraph break, before the parser picks the rest."""
+    for tok in doc[1:]:
+        prev = doc[tok.i - 1]
+        if prev.is_space and prev.text.count("\n") >= 2 and not tok.is_space:
+            tok.is_sent_start = True
+    return doc
+
+
+def load_nlp(name: str) -> Language:
+    """The spaCy pipeline with `markdown_paragraphs` in front of the parser."""
+    try:
+        nlp = spacy.load(name)
+    except OSError as exc:
+        raise SystemExit(
+            f"spaCy model '{name}' is not installed. Run:\n    python -m spacy download {name}"
+        ) from exc
+    nlp.add_pipe("markdown_paragraphs", before="parser")
+    return nlp
 
 
 PERSON_PRONOUNS = frozenset(
@@ -133,18 +188,21 @@ def dep_length(sent: Span) -> tuple[float, int]:
     return total, edges
 
 
+RELATIVIZERS = frozenset("that which who whom whose".split())
+"""Relative pronouns. As the clause's subject they stand in for the antecedent."""
+
+
 def is_object_relative(relcl_verb: Token) -> bool:
     """True when the antecedent of this relcl fills the clause's object slot.
 
-    Heuristic: if the clause verb has its own overt subject distinct from the antecedent,
-    the antecedent must be the object. "the book [that she read]" -> ORC; "the woman [who
-    read the book]" -> SRC.
+    Heuristic: if the clause verb has its own overt subject, the antecedent must be the
+    object. A relative pronoun as the subject is the antecedent itself, so it does not count.
+    "the book [that she read]" -> ORC; "the library [that uses SVE]" -> SRC.
     """
-    antecedent = relcl_verb.head
-    for child in relcl_verb.children:
-        if child.dep_ in ("nsubj", "nsubjpass") and child is not antecedent:
-            return True
-    return False
+    return any(
+        child.dep_ in ("nsubj", "nsubjpass") and child.lower_ not in RELATIVIZERS
+        for child in relcl_verb.children
+    )
 
 
 def count_object_relative_clauses(doc: Doc) -> int:
@@ -286,6 +344,79 @@ class HttpDecider:
             ) from exc
         return payload["answers"]
 
+    def judge(self, found: Sequence[Candidate]) -> list[float]:
+        """The yes-probability of each candidate: one request per sentence, with its questions."""
+        scores: list[float] = [0.0] * len(found)
+        by_sent: dict[int, list[int]] = {}
+        for i, c in enumerate(found):
+            by_sent.setdefault(c.sent.start, []).append(i)
+        for indexes in by_sent.values():
+            answers = self.ask(
+                found[indexes[0]].sent.text, {str(i): found[i].question for i in indexes}
+            )
+            for i in indexes:
+                scores[i] = answers[str(i)]["noul"]
+        return scores
+
+
+def _key(c: Candidate) -> tuple[str, str]:
+    return " ".join(c.sent.text.split()), c.question["instructions"]
+
+
+class AskDecider:
+    """Answers candidates with the `strands-decider ask` CLI. No server needed.
+
+    Each `ask` call loads the model, which takes about 20 s on an Apple laptop, so the
+    candidates go in as few calls as possible. The state is a numbered list of the sentences,
+    and each question names its sentence. `chunk` caps the questions per call, to stay inside
+    the model's context.
+    """
+
+    def __init__(
+        self, model: str = DEFAULT_MODEL, device: str | None = None, chunk: int = 150
+    ) -> None:
+        self.model, self.device, self.chunk = model, device, chunk
+
+    def judge(self, found: Sequence[Candidate]) -> list[float]:
+        # The same question about the same sentence is asked once, however often it appears.
+        unique: dict[tuple[str, str], int] = {}
+        firsts: list[Candidate] = []
+        for c in found:
+            if _key(c) not in unique:
+                unique[_key(c)] = len(firsts)
+                firsts.append(c)
+        scores: list[float] = []
+        for start in range(0, len(firsts), self.chunk):
+            scores += self._call(firsts[start : start + self.chunk])
+        return [scores[unique[_key(c)]] for c in found]
+
+    def _call(self, batch: Sequence[Candidate]) -> list[float]:
+        numbers: dict[str, int] = {}
+        for c in batch:
+            numbers.setdefault(" ".join(c.sent.text.split()), len(numbers) + 1)
+        state = "\n".join(f"Sentence {n}: {text}" for text, n in numbers.items())
+        cmd = ["strands-decider", "ask", self.model, "--state", state, "--json"]
+        if self.device:
+            cmd += ["--device", self.device]
+        for c in batch:
+            n = numbers[" ".join(c.sent.text.split())]
+            q = c.question
+            cmd += [
+                "--noul",
+                f"In sentence {n}: {q['instructions']} "
+                f"Yes if {q['criteria']['true']}. No if {q['criteria']['false']}.",
+            ]
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True)
+        except FileNotFoundError as exc:
+            raise SystemExit(
+                "`strands-decider` is not on PATH: pip install strands-decider"
+            ) from exc
+        if result.returncode:
+            raise SystemExit(f"strands-decider ask failed: {result.stderr.strip()[-2000:]}")
+        answers = json.loads(result.stdout)["answers"]
+        return [answers[f"noul_{i}"]["noul"] for i in range(len(batch))]
+
 
 # --------------------------------------------------------------------------- aggregate
 
@@ -307,13 +438,52 @@ class Counts:
     denominal_verbs: int = 0
     inanimate_animate_pairs: int = 0
     hits: dict[str, list[str]] = field(default_factory=dict)
+    flags: list[Flag] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Flag:
+    """One flagged construction: what kind, the sentence it is in, and the words involved."""
+
+    kind: str
+    sentence: str
+    detail: str
+
+
+LONG_DEP_FLAG = 3
+"""A sentence with at least this many long-arc tokens is flagged as a long-dependency sentence."""
 
 
 def _record(counts: Counts, kind: str, example: str) -> None:
     counts.hits.setdefault(kind, []).append(example)
 
 
-def measure(doc: Doc, decider: HttpDecider, threshold: float = PRESENT) -> Counts:
+def _flag(counts: Counts, kind: str, sent: Span, detail: str) -> None:
+    counts.flags.append(Flag(kind, " ".join(sent.text.split()), detail))
+
+
+def _compound_chain(tok: Token) -> str:
+    """The words of a compound chain headed by `tok`, in text order."""
+    chain, stack = [tok], [tok]
+    while stack:
+        for child in stack.pop().children:
+            if child.dep_ == "compound":
+                chain.append(child)
+                stack.append(child)
+    return " ".join(t.text for t in sorted(chain, key=lambda t: t.i))
+
+
+def measure(
+    doc: Doc,
+    decider: HttpDecider | AskDecider | None,
+    threshold: float = PRESENT,
+    ask_inanimate: bool = True,
+) -> Counts:
+    """Count every feature in `doc`.
+
+    With no `decider`, the two decider checks are skipped. `ask_inanimate=False` skips only the
+    inanimate-subject check, for text such as docstrings where "Returns the..." is normal style.
+    """
     counts = Counts(tokens=sum(1 for _ in doc), sentences=sum(1 for _ in doc.sents))
 
     for sent in doc.sents:
@@ -321,16 +491,22 @@ def measure(doc: Doc, decider: HttpDecider, threshold: float = PRESENT) -> Count
         counts.dep_length_total += total
         counts.dep_length_edges += edges
 
+        long_arcs = 0
         for tok in sent:
             if tok.dep_ != "ROOT" and tok.head is not tok:
                 if abs(tok.i - tok.head.i) >= LONG_DEP_ARC:
-                    counts.long_dep_tokens += 1
+                    long_arcs += 1
             if tok.dep_ == "relcl" and is_object_relative(tok):
                 _record(counts, "object_relative", sent.text.strip())
+                _flag(counts, "object_relative", sent, f"{tok.head.text} … {tok.text}")
+        counts.long_dep_tokens += long_arcs
+        if long_arcs >= LONG_DEP_FLAG:
+            _flag(counts, "long_dependency", sent, f"{long_arcs} words far from their head")
         for tok in sent:
             if tok.dep_ != "compound" and any(c.dep_ == "compound" for c in tok.children):
                 if 1 + _max_compound_depth(tok) >= 3:
                     _record(counts, "stacked_compound", sent.text.strip())
+                    _flag(counts, "stacked_compound", sent, _compound_chain(tok))
 
         for tok in sent:
             if tok.is_alpha:
@@ -343,37 +519,65 @@ def measure(doc: Doc, decider: HttpDecider, threshold: float = PRESENT) -> Count
                 if s >= RARE_SURPRISAL:
                     counts.rare_word_tokens += 1
 
-        verbs = denominal_candidates(sent)
-        pairs = inanimate_candidates(sent)
-        if not verbs and not pairs:
-            continue
-
-        questions: dict[str, dict[str, Any]] = {}
-        for i, v in enumerate(verbs):
-            questions[f"den:{i}"] = denominal_question(v)
-        for i, (v, s) in enumerate(pairs):
-            questions[f"ani:{i}"] = inanimate_question(v, s)
-
-        answers = decider.ask(sent.text, questions)
-        for i, v in enumerate(verbs):
-            if answers[f"den:{i}"]["noul"] >= threshold:
-                _record(counts, "denominal", f"{v.text!r} in: {sent.text.strip()}")
-        for i, (v, s) in enumerate(pairs):
-            if answers[f"ani:{i}"]["noul"] >= threshold:
-                _record(
-                    counts, "inanimate_animate", f"{s.text!r} / {v.text!r} in: {sent.text.strip()}"
-                )
-
     counts.object_relative_clauses = count_object_relative_clauses(doc)
     counts.stacked_noun_compounds = count_stacked_compounds(doc)
-    counts.denominal_verbs = len(counts.hits.get("denominal", []))
-    counts.inanimate_animate_pairs = len(counts.hits.get("inanimate_animate", []))
+    if decider is not None:
+        found = candidates(doc, ask_inanimate)
+        apply_answers(counts, found, decider.judge(found), threshold)
     return counts
 
 
-def reading_load(counts: Counts) -> float:
+@dataclass(frozen=True)
+class Candidate:
+    """One yes/no question for the decider about one word or pair in one sentence."""
+
+    kind: str  # "denominal" or "inanimate_animate"
+    sent: Span
+    question: dict[str, Any]
+    detail: str
+    example: str
+
+
+def candidates(doc: Doc, ask_inanimate: bool = True) -> list[Candidate]:
+    """Every decider question `doc` raises, in text order."""
+    found: list[Candidate] = []
+    for sent in doc.sents:
+        text = sent.text.strip()
+        for v in denominal_candidates(sent):
+            found.append(
+                Candidate(
+                    "denominal", sent, denominal_question(v), v.text, f"{v.text!r} in: {text}"
+                )
+            )
+        if ask_inanimate:
+            for v, subj in inanimate_candidates(sent):
+                found.append(
+                    Candidate(
+                        "inanimate_animate",
+                        sent,
+                        inanimate_question(v, subj),
+                        f"{subj.text} {v.text}",
+                        f"{subj.text!r} / {v.text!r} in: {text}",
+                    )
+                )
+    return found
+
+
+def apply_answers(
+    counts: Counts, found: Sequence[Candidate], scores: Sequence[float], threshold: float = PRESENT
+) -> None:
+    """Record every candidate the decider said yes to, and recount the two decider features."""
+    for c, score in zip(found, scores, strict=True):
+        if score >= threshold:
+            _record(counts, c.kind, c.example)
+            _flag(counts, c.kind, c.sent, c.detail)
+    counts.denominal_verbs = len(counts.hits.get("denominal", []))
+    counts.inanimate_animate_pairs = len(counts.hits.get("inanimate_animate", []))
+
+
+def reading_load(counts: Counts, weights: Mapping[str, float] = LOAD_WEIGHTS) -> float:
     """Weighted sum of per-feature hits. Larger = more total comprehension work."""
-    return sum(LOAD_WEIGHTS[name] * getattr(counts, name) for name in LOAD_WEIGHTS)
+    return sum(weights[name] * getattr(counts, name) for name in weights)
 
 
 def overall_difficulty(flesch: float, load_per_100_words: float) -> float:
@@ -388,13 +592,13 @@ def overall_difficulty(flesch: float, load_per_100_words: float) -> float:
     return (flesch_part + load_part) / 2.0
 
 
-def report(counts: Counts) -> dict[str, Any]:
+def report(counts: Counts, weights: Mapping[str, float] = LOAD_WEIGHTS) -> dict[str, Any]:
     tokens = max(counts.tokens, 1)
     sentences = max(counts.sentences, 1)
     edges = max(counts.dep_length_edges, 1)
     surp_tokens = max(counts.surprisal_tokens, 1)
     words = max(counts.words, 1)
-    load = reading_load(counts)
+    load = reading_load(counts, weights)
     return {
         "size": {
             "tokens": counts.tokens,
@@ -455,15 +659,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--show-hits", action="store_true", help="print each flagged sentence")
     args = parser.parse_args(argv)
 
-    try:
-        nlp = spacy.load(args.spacy_model)
-    except OSError as exc:
-        raise SystemExit(
-            f"spaCy model '{args.spacy_model}' is not installed. Run:\n"
-            f"    python -m spacy download {args.spacy_model}"
-        ) from exc
-
-    doc = nlp(strip_inline_code(strip_fenced_code(args.document.read_text())))
+    nlp = load_nlp(args.spacy_model)
+    doc = nlp(prepare(args.document.read_text()))
     counts = measure(doc, HttpDecider())
     print(json.dumps(report(counts), indent=2))
 

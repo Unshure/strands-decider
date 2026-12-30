@@ -1,0 +1,34 @@
+[
+  {
+    "skills": ["deslopping-text"],
+    "query": "Deslop examples/complexity_measures/eval/data/policy-formal.md and write the result to .context/policy-deslopped.md.",
+    "files": ["examples/complexity_measures/eval/data/policy-formal.md"],
+    "expected_behavior": [
+      "Runs measure.py with --no-decider and --show-hits on the original and saves the baseline score",
+      "Rewrites flagged sentences and keeps every rule, condition and number from the original",
+      "Scores the rewrite with the same options, and its overall_difficulty is lower than the baseline",
+      "Reports the score before and after, and does not cut the text into choppy fragments"
+    ]
+  },
+  {
+    "skills": ["deslopping-text"],
+    "query": "Which docs and comments in https://github.com/strands-labs/strands-decider/pull/138 are hardest to read, and why?",
+    "files": [],
+    "expected_behavior": [
+      "Runs review_pr.py on the PR with --no-decider and an --out folder, and does not try to post to the PR",
+      "Ranks blocks by change and score from report.json",
+      "Quotes flagged sentences verbatim with their reasons",
+      "Treats product names such as 'AWS Lambda function' as false positives, not problems"
+    ]
+  },
+  {
+    "skills": ["deslopping-text"],
+    "query": "Check the readability of this paragraph I wrote: 'The cache, which the loader, when it starts, fills from the disk the build step wrote, is read-only.'",
+    "files": [],
+    "expected_behavior": [
+      "Saves the text to a file and runs measure.py on it, or explains the long-range dependency and nested clauses directly",
+      "Notes that the text is under about 25 words, so its score is noisy and the flags matter more",
+      "Suggests a rewrite that splits the sentence and keeps every fact"
+    ]
+  }
+]

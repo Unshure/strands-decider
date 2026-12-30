@@ -2,6 +2,10 @@
 
 **Experimental.** Written to be read rather than deployed.
 
+The code lives in the [`deslopping-text` skill](../../skills/deslopping-text/SKILL.md), in
+`skills/deslopping-text/scripts/`, so an agent can run it from the skill. This folder holds
+the eval set, the sample text and the proposal for a GitHub workflow.
+
 `measure.py` scores a text on six psycholinguistic complexity features from
 [Clark, Martin & Mahowald (2026), *Why is AI-generated language so hard to understand?*](https://arxiv.org/html/2610.29162v1).
 Four come straight from a spaCy parse; two ask a local Strands Decider server a `noul`
@@ -33,12 +37,16 @@ python -m spacy download en_core_web_sm
 ## Run
 
 ```bash
-strands-decider serve StrandsAgents/strands-decider-E2B-gemma4-v2-2611 --port 8099
-python examples/complexity_measures/measure.py                       # scores sample.txt
-python examples/complexity_measures/measure.py your_document.txt --show-hits
+python skills/deslopping-text/scripts/measure.py examples/complexity_measures/sample.txt
+python skills/deslopping-text/scripts/measure.py your_document.txt --show-hits
 ```
 
-`STRANDS_DECIDER_URL` overrides the endpoint (default `http://127.0.0.1:8099`).
+The two decider checks run through `strands-decider ask`, which loads the model on each call
+and can take minutes. `--no-decider` skips them and runs only the parse-based checks, in
+seconds. `--decider-url URL` uses a running `strands-decider serve` instead.
+
+To have an agent run the score, fix and rescore loop, point it at
+[`skills/deslopping-text/SKILL.md`](../../skills/deslopping-text/SKILL.md).
 
 ## What you get
 
@@ -73,22 +81,22 @@ python examples/complexity_measures/measure.py your_document.txt --show-hits
   (60+ = standard, 30–50 = college, under 30 = hard).
 - **Reading load** sums the hits with the weights in `LOAD_WEIGHTS` — tune on your own data.
 
-With `--show-hits` the script also prints each flagged sentence with the candidate that
-raised the flag, so you can judge the prompt and threshold yourself.
+With `--show-hits` the script also prints each flagged sentence with its reasons, and the
+rare words, so you can judge the prompts and thresholds yourself.
 
 ## Review a pull request
 
 `review_pr.py` scores the docs and comments a GitHub PR adds or changes:
 
 ```bash
-python examples/complexity_measures/review_pr.py https://github.com/OWNER/REPO/pull/123
+python skills/deslopping-text/scripts/review_pr.py https://github.com/OWNER/REPO/pull/123
 ```
 
-It writes `readability-report/report.md` and `report.json`. `--post` puts the report on the
-PR as a comment, and updates that comment on later runs. It reads the PR with the `gh` CLI.
+It writes `readability-report/report.md` and `report.json`. It reads the PR with the `gh`
+CLI and never writes to it.
 
 It scores the PR description, section by section, and the prose in every changed file. Each
-file type has its own extractor in `extractors/`:
+file type has its own extractor in `skills/deslopping-text/scripts/extractors/`:
 
 | Module | Files | What it reads |
 | --- | --- | --- |
@@ -101,6 +109,7 @@ file type has its own extractor in `extractors/`:
 | `dash_comments.py` | SQL, Lua, Haskell | `--` comment blocks |
 | `html_comments.py` | HTML, XML, SVG, Vue, Svelte | `<!-- -->` comments |
 | `markdown_sections.py` | `.md` | one block per heading |
+| `mdx_sections.py` | `.mdx` | one block per heading, without imports, exports and `{expressions}` |
 | `plain_text.py` | `.txt`, `.rst`, `.adoc`, `README` | one block per heading |
 | `notebook_cells.py` | `.ipynb` | markdown cells, code-cell comments |
 | `patch_files.py` | `.patch`, `.diff` | the patch message, and prose in the added lines |

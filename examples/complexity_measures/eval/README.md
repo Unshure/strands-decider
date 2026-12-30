@@ -53,6 +53,20 @@ AUC, the single-document question):
 python examples/complexity_measures/eval/human_vs_ai.py --out /tmp/human_vs_ai.json
 ```
 
+## Rechecking the hand labels
+
+`check_labels.py` reruns the current decider questions, cutoffs and object-relative rule on
+the hand-labelled candidates in [`labels/`](labels/README.md) and prints how they agree:
+recall, precision (unclear labels counted as wrong, then as right) and ROC AUC for denominal
+verbs and inanimate subjects, and how many labelled object-relative hits the rule still
+counts. Run it after changing a question, a cutoff, the decider model or the rule; the
+README's precision figures come from these labels.
+
+```bash
+python examples/complexity_measures/eval/check_labels.py                 # needs a decider server
+python examples/complexity_measures/eval/check_labels.py --no-decider    # the rule only
+```
+
 ## Adding a pair
 
 1. Drop the two documents into `data/` under names that describe them.

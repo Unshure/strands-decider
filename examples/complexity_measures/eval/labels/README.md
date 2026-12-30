@@ -1,8 +1,9 @@
 # Hand labels for the decider features and object relatives
 
-The precision figures in [../../README.md](../../README.md) come from these files. Each line is
-one candidate: the sentence, the words in question, the decider's score where there is one, and
-a label.
+The precision figures in [../../README.md](../../README.md) come from these files, and
+[`../check_labels.py`](../check_labels.py) rechecks the current questions, cutoffs and rule
+against them. Each line is one candidate: the sentence, the words in question, the decider's
+score where there is one, and a label.
 
 | File | Rows | What was labelled |
 | --- | --- | --- |

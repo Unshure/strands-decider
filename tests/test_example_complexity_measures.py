@@ -262,6 +262,16 @@ def test_ngram_reference_skips_titles_that_differ_only_by_a_disambiguator() -> N
     assert b._base_title("Tropical Storm Josephine ( 1996 )") == "tropical storm josephine"
 
 
+def test_check_labels_agreement() -> None:
+    from examples.complexity_measures.eval import check_labels as c
+
+    result = c.agreement([0.9, 0.8, 0.6, 0.2, 0.7], ["y", "n", "u", "y", "n"], 0.5)
+    assert result["yes"] == {"right": 1, "unclear": 1, "wrong": 2}
+    assert result["recall"] == 0.5
+    assert result["precision"] == [0.25, 0.5]  # unclear counted as wrong, then as right
+    assert result["roc_auc"] == 0.5  # 0.9 beats both wrong scores, 0.2 beats neither
+
+
 def test_human_vs_ai_win_rate_and_auc() -> None:
     from examples.complexity_measures.eval import human_vs_ai as h
 

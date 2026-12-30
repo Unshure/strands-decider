@@ -30,15 +30,43 @@ python -m spacy download en_core_web_sm
 
 ## Commands
 
-The paths are from the repository root. Use `--no-decider` by default: it finishes in seconds.
-The decider check takes minutes, and its flags have mostly been wrong
-([references/flags.md](references/flags.md#denominal)).
+The paths are from the repository root. Use `--no-decider` in the rewrite loop: it finishes in
+seconds. The decider adds the noun-used-as-a-verb check, whose flags have mostly been wrong
+([references/flags.md](references/flags.md#denominal)). Without a Lambda stack it takes
+minutes.
 
 ```bash
 python skills/deslopping-text/scripts/measure.py draft.md --no-decider --show-hits
 python skills/deslopping-text/scripts/review_pr.py https://github.com/OWNER/REPO/pull/N \
   --no-decider --out .context/readability
 ```
+
+### Decider on a Lambda stack
+
+If a [`deploy/lambda`](../../deploy/lambda/README.md) stack is deployed, send the decider
+questions to its Function URL. This is much faster than the local default, which loads the
+model on every call.
+
+1. Get AWS credentials for the account that holds the stack, with `lambda:InvokeFunctionUrl`
+   and `lambda:InvokeFunction` on the function. Check with `aws sts get-caller-identity`.
+2. Find the Function URL in the stack outputs, if you do not have it:
+
+   ```bash
+   aws cloudformation describe-stacks --region REGION --stack-name STACK \
+     --query "Stacks[0].Outputs[?OutputKey=='FunctionUrl'].OutputValue" --output text
+   ```
+
+3. Pass it with `--lambda-url URL`, or set `STRANDS_DECIDER_LAMBDA_URL`. Both scripts need
+   `pip install botocore` to sign the requests.
+
+The maintainers' stack is `strands-decider-e2b-gemma4-v2-2611-lambda` in us-west-2, account
+697547269842, at
+`https://k3ebmdxso7nx3ua66fsbv2sq5a0vfegr.lambda-url.us-west-2.on.aws/`. Only credentials for
+that account can call it.
+
+The scripts call `GET /health` first. After a deploy, the first answer can take several
+minutes. `--concurrency` (default 8) sets how many requests run at once. A 403 means the
+credentials are missing, expired or for another account.
 
 `measure.py` prints a JSON report, then each flagged sentence with its reasons, then the rare
 words. It writes inline code as the word `code`. `review_pr.py` puts the original text back in

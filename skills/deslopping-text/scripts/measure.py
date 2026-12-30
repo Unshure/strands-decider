@@ -35,8 +35,9 @@ Run it on a file:
     python skills/deslopping-text/scripts/measure.py your_document.md --show-hits
 
 The decider questions run through `strands-decider ask`, which loads the model for each call.
-`--no-decider` skips them and runs only the parse-based checks, in seconds. `--decider-url`
-uses a running `strands-decider serve` instead (`STRANDS_DECIDER_URL` sets the default).
+`--no-decider` skips them and runs only the parse-based checks, in seconds. `--lambda-url`
+sends them to the Function URL of a `deploy/lambda` stack, signed with your AWS credentials.
+`--decider-url` uses a running `strands-decider serve` instead.
 """
 
 from __future__ import annotations
@@ -47,9 +48,11 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -318,46 +321,139 @@ def inanimate_question(verb: Token, subj: Token) -> dict[str, Any]:
 
 
 class HttpDecider:
-    """A tiny `urllib` client against a local decider server."""
+    """A tiny `urllib` client against a decider server's `/v1/systemone`.
 
-    def __init__(self, url: str | None = None, timeout: float = 120.0) -> None:
+    `judge` sends one request per sentence with every question about it, and runs
+    `concurrency` requests at once. A request that fails with a 429 or a 5xx, or times out, is
+    retried `RETRIES` times.
+    """
+
+    RETRIES = 3
+    """Lambda returns 502 and 500 for a while after an environment times out, and 429 when it
+    throttles; three retries with a growing wait ride out both."""
+
+    def __init__(
+        self, url: str | None = None, timeout: float = 120.0, concurrency: int = 1
+    ) -> None:
         url = url or os.environ.get("STRANDS_DECIDER_URL", "http://127.0.0.1:8099")
         self.url = url.rstrip("/")
         self.timeout = timeout
+        self.concurrency = concurrency
+
+    def _request(self, method: str, path: str, body: bytes | None) -> urllib.request.Request:
+        headers = {"content-type": "application/json"} if body is not None else {}
+        return urllib.request.Request(
+            f"{self.url}/{path}", data=body, headers=headers, method=method
+        )
+
+    def _unreachable(self, exc: Exception) -> SystemExit:
+        return SystemExit(
+            f"no server at {self.url} ({exc}). Start one with:\n"
+            "    strands-decider serve StrandsAgents/strands-decider-E2B-gemma4-v2-2611 "
+            "--port 8099"
+        )
+
+    def _call(self, method: str, path: str, body: bytes | None = None) -> dict[str, Any]:
+        for attempt in range(self.RETRIES + 1):
+            try:
+                request = self._request(method, path, body)
+                with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                    return json.loads(response.read())
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode(errors="replace")[:500]
+                if (exc.code != 429 and exc.code < 500) or attempt == self.RETRIES:
+                    message = f"{method} {self.url}/{path}: HTTP {exc.code}: {detail}"
+                    raise SystemExit(message) from exc
+            except (urllib.error.URLError, TimeoutError) as exc:
+                if attempt == self.RETRIES:
+                    raise self._unreachable(exc) from exc
+            time.sleep(5 * 2**attempt)
+        raise AssertionError("unreachable")
 
     def ask(
         self, state: str, questions: Mapping[str, dict[str, Any]]
     ) -> Mapping[str, dict[str, Any]]:
-        body = {"state": state, "questions": dict(questions)}
-        request = urllib.request.Request(
-            f"{self.url}/v1/systemone",
-            data=json.dumps(body).encode(),
-            headers={"content-type": "application/json"},
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                payload = json.loads(response.read())
-        except urllib.error.URLError as exc:
-            raise SystemExit(
-                f"no server at {self.url} ({exc}). Start one with:\n"
-                "    strands-decider serve StrandsAgents/strands-decider-E2B-gemma4-v2-2611 "
-                "--port 8099"
-            ) from exc
-        return payload["answers"]
+        body = json.dumps({"state": state, "questions": dict(questions)}).encode()
+        return self._call("POST", "v1/systemone", body)["answers"]
 
     def judge(self, found: Sequence[Candidate]) -> list[float]:
-        """The yes-probability of each candidate: one request per sentence, with its questions."""
-        scores: list[float] = [0.0] * len(found)
-        by_sent: dict[int, list[int]] = {}
-        for i, c in enumerate(found):
-            by_sent.setdefault(c.sent.start, []).append(i)
-        for indexes in by_sent.values():
-            answers = self.ask(
-                found[indexes[0]].sent.text, {str(i): found[i].question for i in indexes}
-            )
-            for i in indexes:
-                scores[i] = answers[str(i)]["noul"]
-        return scores
+        """The yes-probability of each candidate: one request per sentence, with its questions.
+
+        Sentences are grouped by their text, so the same sentence in two documents, or the
+        same question asked twice, is sent once.
+        """
+        groups: dict[str, dict[str, dict[str, Any]]] = {}  # sentence -> question id -> question
+        where: list[tuple[str, str]] = []
+        for c in found:
+            text, instructions = _key(c)
+            qs = groups.setdefault(text, {})
+            qid = next((k for k, q in qs.items() if q["instructions"] == instructions), None)
+            if qid is None:
+                qid = str(len(qs))
+                qs[qid] = c.question
+            where.append((text, qid))
+
+        def one(item: tuple[str, dict[str, dict[str, Any]]]) -> tuple[str, Mapping[str, Any]]:
+            return item[0], self.ask(*item)
+
+        with ThreadPoolExecutor(max(self.concurrency, 1)) as pool:
+            answers = dict(pool.map(one, groups.items()))
+        return [answers[text][qid]["noul"] for text, qid in where]
+
+
+class LambdaDecider(HttpDecider):
+    """The Function URL of a `deploy/lambda` stack, with SigV4-signed requests.
+
+    The URL takes only signed requests, so this needs `botocore` and AWS credentials for a
+    principal with `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction` on the function,
+    from the usual places (environment, `~/.aws`, a profile). One execution environment serves
+    one request at a time, so `concurrency` sets how many environments the run can use.
+    """
+
+    def __init__(self, url: str | None = None, concurrency: int = 8) -> None:
+        url = url or os.environ.get("STRANDS_DECIDER_LAMBDA_URL")
+        if not url:
+            raise SystemExit("no Function URL: pass --lambda-url or set STRANDS_DECIDER_LAMBDA_URL")
+        m = re.match(r"https://[^.]+\.lambda-url\.([a-z0-9-]+)\.on\.aws", url)
+        if not m:
+            raise SystemExit(f"not a Lambda Function URL: {url}")
+        # A Lambda function runs at most 900 s, so no request can take longer than that.
+        super().__init__(url, timeout=900.0, concurrency=concurrency)
+        self.region = m.group(1)
+        try:
+            from botocore.session import Session
+        except ImportError as exc:
+            raise SystemExit("--lambda-url needs botocore: pip install botocore") from exc
+        self.credentials = Session().get_credentials()
+        if self.credentials is None:
+            raise SystemExit("no AWS credentials found for the SigV4 signature")
+
+    def _request(self, method: str, path: str, body: bytes | None) -> urllib.request.Request:
+        from botocore.auth import SigV4Auth
+        from botocore.awsrequest import AWSRequest
+
+        url = f"{self.url}/{path}"
+        headers = {"content-type": "application/json"} if body is not None else {}
+        signed = AWSRequest(method=method, url=url, data=body, headers=headers)
+        # Signed per attempt: a signature is valid for 5 minutes, and a retry can come later.
+        SigV4Auth(self.credentials.get_frozen_credentials(), "lambda", self.region).add_auth(signed)
+        return urllib.request.Request(url, data=body, headers=dict(signed.headers), method=method)
+
+    def _unreachable(self, exc: Exception) -> SystemExit:
+        return SystemExit(f"no answer from {self.url} ({exc})")
+
+    def wait_until_healthy(self, timeout: float = 900.0) -> None:
+        """Call `GET /health` until it answers. After a deploy, the first answer can take
+        several minutes while a new environment reads the model files."""
+        print(f"checking {self.url}/health", file=sys.stderr)
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                self._call("GET", "health")
+                return
+            except SystemExit:
+                if time.monotonic() > deadline:
+                    raise
 
 
 def _key(c: Candidate) -> tuple[str, str]:
@@ -653,6 +749,42 @@ def report(counts: Counts, weights: Mapping[str, float] = LOAD_WEIGHTS) -> dict[
 # --------------------------------------------------------------------------- cli
 
 
+def add_decider_args(parser: argparse.ArgumentParser) -> None:
+    """The options that choose how the decider questions are answered."""
+    g = parser.add_argument_group("decider")
+    g.add_argument("--no-decider", action="store_true", help="skip the decider checks")
+    g.add_argument(
+        "--lambda-url",
+        default=os.environ.get("STRANDS_DECIDER_LAMBDA_URL"),
+        help="the Function URL of a deploy/lambda stack, called with SigV4 "
+        "(default: $STRANDS_DECIDER_LAMBDA_URL)",
+    )
+    g.add_argument(
+        "--decider-url", help="a running `strands-decider serve`, such as http://127.0.0.1:8099"
+    )
+    g.add_argument(
+        "--concurrency",
+        type=int,
+        default=8,
+        help="requests at once to --lambda-url or --decider-url (default 8)",
+    )
+    g.add_argument("--model", default=DEFAULT_MODEL, help="decider model for `ask`")
+    g.add_argument("--device", help="passed to `strands-decider ask --device`")
+
+
+def pick_decider(args: argparse.Namespace) -> HttpDecider | AskDecider | None:
+    """`--no-decider`, then `--lambda-url`, then `--decider-url`, else `strands-decider ask`."""
+    if args.no_decider:
+        return None
+    if args.lambda_url:
+        decider = LambdaDecider(args.lambda_url, args.concurrency)
+        decider.wait_until_healthy()
+        return decider
+    if args.decider_url:
+        return HttpDecider(args.decider_url, concurrency=args.concurrency)
+    return AskDecider(args.model, args.device)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("document", type=Path, help="the text or markdown file to score")
@@ -662,21 +794,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="spaCy model name (en_core_web_trf is more accurate, heavier)",
     )
     parser.add_argument("--show-hits", action="store_true", help="print each flagged sentence")
-    parser.add_argument(
-        "--no-decider", action="store_true", help="skip the two decider checks (no model needed)"
-    )
-    parser.add_argument("--model", default=DEFAULT_MODEL, help="decider model for `ask`")
-    parser.add_argument("--device", help="passed to `strands-decider ask --device`")
-    parser.add_argument(
-        "--decider-url", help="use a running `strands-decider serve` here instead of `ask`"
-    )
+    add_decider_args(parser)
     args = parser.parse_args(argv)
-
-    decider: HttpDecider | AskDecider | None = None
-    if args.decider_url:
-        decider = HttpDecider(args.decider_url)
-    elif not args.no_decider:
-        decider = AskDecider(args.model, args.device)
+    decider = pick_decider(args)
 
     nlp = load_nlp(args.spacy_model)
     doc = nlp(prepare(args.document.read_text()))

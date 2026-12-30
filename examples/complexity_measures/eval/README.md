@@ -55,6 +55,41 @@ text outscores a random human one (ROC AUC, the single-document question):
 python examples/complexity_measures/eval/human_vs_ai.py --out /tmp/human_vs_ai.json
 ```
 
+## Writers' own readability edits
+
+`docs_rewrites.py` asks whether the scores agree with docs writers who rewrote a section to
+make it read better. `collect` searches four docs repositories that neither docs baseline nor
+its reference uses: Node.js (`doc/`, MIT), MDN (CC BY-SA 2.5), .NET (CC BY 4.0) and Azure
+(CC BY 4.0). It looks for commits before 30 November 2022 whose subject says readability,
+simplify, reword, rephrase, concise, wordy or clarity, and keeps up to two sections per commit
+that changed by 5 words to half their length, with at least 80 words on both sides. `score`
+scores both sides and reports how often each score calls the edited side easier, with a sign
+test. The pairs stay in a local `docs_rewrites/` folder, which git ignores.
+
+```bash
+python examples/complexity_measures/eval/docs_rewrites.py collect
+python examples/complexity_measures/eval/docs_rewrites.py score --no-decider \
+    --baseline skills/deslopping-text/scripts/baselines/docs.json
+```
+
+On 218 edits from 173 commits (2016 to 2022; 36 from Node.js, 37 MDN, 45 .NET, 100 Azure),
+with `en_core_web_sm` and no decider, the share each score calls easier:
+
+| Score | Wikipedia baseline | Docs baseline |
+| --- | --- | --- |
+| `overall_difficulty` | 46% | 46% |
+| `relative_difficulty` | 54% (p = 0.18) | 54% (p = 0.24) |
+| `distance_from_human`, the earlier human-likeness score | 53% | 53% |
+| Flesch Reading Ease alone | 43% (p = 0.06) | 43% |
+| Dependency length alone | 55% | 55% |
+| Unattested pairs alone | 43% (p = 0.03) | 48% |
+
+None reaches 60%, which 218 edits would show at p < 0.01. A commit message is a weak label and
+the edits are small (a median of 22 words changed in sections of about 240), so this says the
+scores do not follow these edits, not that the edits made the text harder. The docs baseline
+leaves fewer edits tied (6 against 35 for `relative_difficulty`), and against its reference
+the edits no longer add significantly more unattested pairs.
+
 ## Rechecking the hand labels
 
 `check_labels.py` reruns the current decider questions, cutoffs and object-relative rule on

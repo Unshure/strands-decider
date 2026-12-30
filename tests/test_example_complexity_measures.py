@@ -333,6 +333,23 @@ def test_human_vs_ai_win_rate_and_auc() -> None:
     assert h.auc([2.0, 3.0], [1.0, 3.0]) == 0.625
 
 
+def test_docs_rewrites_keeps_the_sections_an_edit_rewrote() -> None:
+    from examples.complexity_measures.eval import docs_rewrites as d
+
+    body = " ".join(f"Sentence {i} explains the setting in plain words." for i in range(12))
+    before = f"# Setup\n\n{body} It is utilized by the system.\n\n# Other\n\n{body}\n"
+    after = f"# Setup\n\n{body} The system uses it for every request.\n\n# Other\n\n{body}\n"
+    pairs = d.section_pairs(before, after)
+    assert [p["section"] for p in pairs] == ["Setup"]  # "Other" did not change
+    assert d.easier_share([(2.0, 1.0), (1.0, 2.0), (3.0, 3.0)]) == {
+        "rate": 0.5,
+        "easier": 1,
+        "harder": 1,
+        "ties": 1,
+        "sign_test_p": 1.0,
+    }
+
+
 @pytest.mark.usefixtures("nlp")
 def test_baseline_copies_decider_features_only_from_the_same_documents(tmp_path: Path) -> None:
     from examples.complexity_measures import baseline as b

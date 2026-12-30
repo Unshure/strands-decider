@@ -1,2 +1,3 @@
-# Local test texts for human_vs_ai.py; not needed to score documents
+# Local test texts for human_vs_ai.py and docs_rewrites.py; not needed to score documents
 human_vs_ai/
+docs_rewrites/

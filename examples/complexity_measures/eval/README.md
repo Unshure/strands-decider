@@ -40,11 +40,14 @@ a tweak to weights, prompts, or thresholds helped or hurt.
 ## Human against AI text
 
 `human_vs_ai.py` asks whether the scorer ranks AI-written text above human text on the same
-topic. [`human_vs_ai/`](human_vs_ai/README.md) holds 20 Wikipedia leads from 2019 and, for
-each topic, a lead of the same length from Claude Opus 5.5, Claude Sonnet 5.5 and GPT 5.6
-Terra. For `distance_from_human` and every feature, the script reports how often the AI text
-scores more LLM-like than the human text on the same topic (with a sign test), and how often a
-random AI text outscores a random human one (ROC AUC, the single-document question):
+topic. It reads a local `human_vs_ai/` folder, which git ignores because scoring a document
+never needs it: `topics.jsonl`, the lead section of each topic's Wikipedia article as of its
+last revision before 2020 (`human/<slug>.txt`), and a lead of the same length per topic from
+each model (`ai/<model>/<slug>.txt`). The set used so far has 20 topics and leads from Claude
+Opus 5.5, Claude Sonnet 5.5 and GPT 5.6 Terra. For `distance_from_human` and every feature, the
+script reports how often the AI text scores more LLM-like than the human text on the same
+topic (with a sign test), and how often a random AI text outscores a random human one (ROC
+AUC, the single-document question):
 
 ```bash
 python examples/complexity_measures/eval/human_vs_ai.py --out /tmp/human_vs_ai.json

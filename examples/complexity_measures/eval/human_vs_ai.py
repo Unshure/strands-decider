@@ -1,9 +1,9 @@
 """Does the scorer rank AI-written text above human text on the same topic?
 
-`human_vs_ai/topics.jsonl` lists the topics. For each, `human_vs_ai/human/<slug>.txt` is the
-lead section of the Wikipedia article as of its last revision before 2020, and
-`human_vs_ai/ai/<model>/<slug>.txt` is an encyclopedia-style lead of the same length written
-by that model (how, in `human_vs_ai/README.md`). The script scores every text with
+The texts live in a local `human_vs_ai/` folder that git ignores. `topics.jsonl` lists the
+topics. For each, `human/<slug>.txt` is the lead section of the Wikipedia article as of its
+last revision before 2020, and `ai/<model>/<slug>.txt` is an encyclopedia-style lead of the
+same length written by that model. The script scores every text with
 `skills/deslopping-text/scripts/measure.py` and reports, for `distance_from_human` and for each feature signed by its
 LLM-like direction:
 

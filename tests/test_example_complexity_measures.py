@@ -251,6 +251,15 @@ def test_ngram_reference_skips_titles_that_differ_only_by_a_disambiguator() -> N
     assert b._base_title("Tropical Storm Josephine ( 1996 )") == "tropical storm josephine"
 
 
+def test_human_vs_ai_win_rate_and_auc() -> None:
+    from examples.complexity_measures.eval import human_vs_ai as h
+
+    # AI higher twice, human higher once, one tie
+    rate = h.win_rate([(2.0, 1.0), (1.0, 2.0), (3.0, 3.0), (5.0, 1.0)])
+    assert rate == {"rate": 0.625, "ai_higher": 2, "human_higher": 1, "ties": 1, "sign_test_p": 1.0}
+    assert h.auc([2.0, 3.0], [1.0, 3.0]) == 0.625
+
+
 @pytest.mark.usefixtures("nlp")
 def test_baseline_copies_decider_features_only_from_the_same_documents(tmp_path: Path) -> None:
     from examples.complexity_measures import baseline as b

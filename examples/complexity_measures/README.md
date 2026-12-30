@@ -13,22 +13,23 @@ and places each one against human writing. Four come straight from a spaCy parse
 trigram model of human text (`ngrams.py`), and two ask a local Strands Decider server a `noul`
 question per candidate the parse surfaces.
 
-| Feature | Example (counted part in bold) | LLM-like direction | How it is measured | Unit |
+| Feature | Example (counted part in bold) | Why it is harder to read (studies the paper cites) | How it is measured | Unit |
 | --- | --- | --- | --- | --- |
-| Object relatives with a relativizer | "The book **that she read** was long." | lower (models drop the optional "that") | `relcl` clauses whose antecedent is the object, with `that`/`which`/`whom` | per 1k words |
-| Object relatives without a relativizer | "This is the bug **the test missed**." | higher | the same, with no relativizer | per 1k words |
-| Dependency length | "The **report** that the team wrote last week **was** late." | higher | the paper's length-standardized mean arc length (Appendix B.3): words between linked words | words |
-| Stacked noun compounds | "The **cache eviction policy** failed." | higher | `compound` chains holding three or more common nouns | per 1k words |
-| Unattested pairs | "a reader-**patience budget**" | higher | adjacent word pairs the reference text never has | per 1k pairs |
-| Trigram perplexity | "You should **footnote** it." scores higher than "You should mention it." | higher | how surprised a modified Kneser-Ney trigram model of the reference text is, per token | perplexity |
-| Denominal verbs | "We **gated** the rollout and **keyed** the dashboard by region." | higher | verbs whose lemma the human corpus uses mostly as a noun, asked yes/no by the decider | per 1k sentences |
-| Inanimate subject + animate verb | "**The function swallows** the error." | higher | active verbs whose subject is a common noun, "it"/"this", inline code or a product name, asked yes/no by the decider | per 1k sentences |
+| Object relatives with a relativizer | "The book **that she read** was long." | harder than a subject relative (Staub 2010) | `relcl` clauses whose antecedent is the object, with `that`/`which`/`whom` | per 1k words |
+| Object relatives without a relativizer | "This is the bug **the test missed**." | the same, without the optional "that" that spreads the information out (Levy & Jaeger 2007) | the same, with no relativizer | per 1k words |
+| Dependency length | "The **report** that the team wrote last week **was** late." | long dependencies strain working memory (Gibson 1998; Grodner & Gibson 2005) | the paper's length-standardized mean arc length (Appendix B.3): words between linked words | words |
+| Stacked noun compounds | "The **cache eviction policy** failed." | a stack can be bracketed more than one way, which disrupts reading (Staub et al. 2007; Cohen & Staub 2014) | `compound` chains holding three or more common nouns | per 1k words |
+| Unattested pairs | "a reader-**patience budget**" | unpredictable words are read more slowly (Levy 2008; Smith & Levy 2013) | adjacent word pairs the reference text never has | per 1k pairs |
+| Trigram perplexity | "You should **footnote** it." scores higher than "You should mention it." | the same | how surprised a modified Kneser-Ney trigram model of the reference text is, per token | perplexity |
+| Denominal verbs | "We **gated** the rollout and **keyed** the dashboard by region." | a noun used as a verb makes the reader re-check the parse (Thierry et al. 2008) | verbs whose lemma the human corpus uses mostly as a noun, asked yes/no by the decider | per 1k sentences |
+| Inanimate subject + animate verb | "**The function swallows** the error." | readers use animacy to parse, and a mismatch can trigger a re-analysis (Trueswell et al. 1994; Kim & Osterhout 2005) | active verbs whose subject is a common noun, "it"/"this", inline code or a product name, asked yes/no by the decider | per 1k sentences |
 
-The LLM-like direction is the one the paper finds model text moving in, and every feature but
-the first is linked to harder reading the higher it goes. The target is not zero: human
-writers use all of them, so a document is unusual only when it falls outside the human range
-(see [The human baseline](#the-human-baseline)). `distance_from_human` signs each feature by
-this column, so a higher score always means more LLM-like.
+A higher value of any feature makes text harder to read. The target is not zero: human writers
+use all of them, so a document stands out only when it uses more than human writing does (see
+[The human baseline](#the-human-baseline)). `relative_difficulty` averages where the document
+falls among the human documents, so a higher score always means harder to read. The paper
+finds that frontier models use more of most of these than people do, but fewer object
+relatives with a relativizer, since they tend to drop the optional "that".
 
 Inline code becomes the placeholder noun `code`, so the sentence still parses, and word counts
 skip it, as the paper's do. `measure.py` also drops markdown heading, list and quote markers
@@ -45,7 +46,7 @@ smoothing (Chen & Goodman, 1998) in numpy, so nothing needs compiling. The refer
 scored text both go through spaCy's English tokenizer and rule-based sentencizer, lowercased.
 A pair is two adjacent alphabetic tokens in one sentence; perplexity counts every token and
 each sentence end. The report also gives `mean_word_surprisal`, a unigram score from
-[`wordfreq`](https://pypi.org/project/wordfreq/), but `distance_from_human` leaves it out.
+[`wordfreq`](https://pypi.org/project/wordfreq/), but `relative_difficulty` leaves it out.
 
 The two decider questions a sentence raises travel in one request, so the sentence is
 encoded once and each extra question costs only its own tokens
@@ -213,21 +214,21 @@ Output for `sample.txt` with `--no-decider`, trimmed:
 
 ```json
 {
-  "size": { "tokens": 138, "sentences": 11, "words": 115 },
+  "size": { "tokens": 138, "sentences": 10, "words": 115 },
   "rates": {
     "object_relatives_with_relativizer_per_1k_words": 8.696,
     "object_relatives_without_relativizer_per_1k_words": 17.391,
     "denominal_verbs_per_1k_sentences": null,
     "inanimate_animate_pairs_per_1k_sentences": null,
-    "dependency_length": 2.041,
-    "stacked_noun_compounds_per_1k_words": 26.087,
+    "dependency_length": 1.952,
+    "stacked_noun_compounds_per_1k_words": 34.783,
     "mean_word_surprisal": 3.92,
     "unattested_pairs_per_1k_pairs": 519.6,
     "trigram_perplexity": 1942.1
   },
   "human_comparison": {
     "stacked_noun_compounds_per_1k_words": {
-      "value": 26.087, "human_mean": 1.839, "human_sd": 1.588, "z": 15.27, "percentile": 100.0,
+      "value": 34.783, "human_mean": 1.839, "human_sd": 1.588, "z": 20.74, "percentile": 100.0,
       "rank_z": 2.64
     },
     "unattested_pairs_per_1k_pairs": {
@@ -235,12 +236,12 @@ Output for `sample.txt` with `--no-decider`, trimmed:
       "rank_z": 2.64
     }
   },
-  "distance_from_human": 0.94,
+  "relative_difficulty": 1.76,
   "short_document": true,
-  "flesch_reading_ease": 8.63,
+  "flesch_reading_ease": 7.57,
   "reading_load": 26.6,
   "reading_load_per_100_words": 23.13,
-  "overall_difficulty": 8.42
+  "overall_difficulty": 8.48
 }
 ```
 
@@ -251,9 +252,8 @@ Output for `sample.txt` with `--no-decider`, trimmed:
   `rank_z` that percentile in standard-normal units, which stays within about ±2.65 for 121
   documents. Where most human documents score 0, as for denominal verbs, `z` can run past 10
   while `rank_z` cannot.
-- **`distance_from_human`** averages the `rank_z` values, signed so that positive is the direction
-  the paper finds LLM text moves (fewer object relatives *with* a relativizer, more of
-  everything else). 0 is a typical human document.
+- **`relative_difficulty`** averages the `rank_z` values. 0 is a typical human document, and
+  higher is harder to read.
 - **`short_document`** is true under 200 words, where a few hits swing every rate.
 - **Flesch Reading Ease**, **reading load** and **`overall_difficulty`** are this example's own
   additions, not the paper's. Reading load sums hits with the hand-picked weights in
@@ -314,6 +314,9 @@ Not read yet:
 - **Not a replication.** The n-gram measures follow the paper's method with a 20M-word Wikipedia
   reference, which is probably much smaller than the paper's, so their absolute values are not
   comparable with its Figure 5. Only the Wikipedia reference exists so far.
+- **The difficulty is inferred, not measured.** The paper ties each feature to harder reading
+  through the earlier studies in the table, and did not test readers on the texts it scored.
+  Neither does this example.
 - **Short documents swing.** Under 200 words (`short_document`), one hit moves a rate by
   several standard deviations: one noun stack in the 49-word plain policy paragraph puts it
   12 standard deviations above Wikipedia.

@@ -1,11 +1,11 @@
-"""Does the scorer rank AI-written text above human text on the same topic?
+"""Does the scorer find AI-written text harder to read than human text on the same topic?
 
 The texts live in a local `human_vs_ai/` folder that git ignores. `topics.jsonl` lists the
 topics. For each, `human/<slug>.txt` is the lead section of the Wikipedia article as of its
 last revision before 2020, and `ai/<model>/<slug>.txt` is an encyclopedia-style lead of the
 same length written by that model. The script scores every text with
-`skills/deslopping-text/scripts/measure.py` and reports, for `distance_from_human` and for each feature signed by its
-LLM-like direction:
+`skills/deslopping-text/scripts/measure.py` and reports, for `relative_difficulty` and for
+each feature, where higher is harder to read:
 
 - `paired`: how often the AI text scores higher than the human text on the same topic, ties
   counted as half, with a two-sided sign test;
@@ -33,7 +33,7 @@ DATA = HERE / "human_vs_ai"
 sys.path.insert(0, str(HERE.parents[2] / "skills" / "deslopping-text" / "scripts"))
 
 from measure import (  # noqa: E402
-    LLM_DIRECTION,
+    DIFFICULTY_RATES,
     SPACY_MODEL,
     HttpDecider,
     load_baseline,
@@ -69,19 +69,16 @@ def auc(ai: Sequence[float], human: Sequence[float]) -> float | None:
     return round(wins / (len(ai) * len(human)), 3)
 
 
-def signed_scores(result: dict[str, Any]) -> dict[str, float]:
-    """`distance_from_human` and every rate the text has, signed so higher is more LLM-like."""
-    out = {"distance_from_human": result["distance_from_human"]}
-    for name, direction in LLM_DIRECTION.items():
-        value = result["rates"].get(name)
-        if value is not None:
-            out[name] = direction * value
+def difficulty_scores(result: dict[str, Any]) -> dict[str, float]:
+    """`relative_difficulty` and every rate in `DIFFICULTY_RATES` the text has."""
+    out = {"relative_difficulty": result["relative_difficulty"]}
+    out.update({name: result["rates"].get(name) for name in DIFFICULTY_RATES})
     return {k: v for k, v in out.items() if v is not None}
 
 
 def summarize(scores: dict[tuple[str, str], dict[str, float]], models: list[str]) -> dict:
     topics = sorted({t for _, t in scores})
-    measures = ["distance_from_human", *LLM_DIRECTION]
+    measures = ["relative_difficulty", *DIFFICULTY_RATES]
     table: dict[str, Any] = {}
     for name in measures:
         row: dict[str, Any] = {}
@@ -133,14 +130,14 @@ def main(argv: list[str] | None = None) -> int:
             )
             result = report(counts, baseline)
             reports[f"{source}/{topic['slug']}"] = result
-            scores[(source, topic["slug"])] = signed_scores(result)
-            print(f"{source:>18} {topic['slug']:<24} {result['distance_from_human']}", flush=True)
+            scores[(source, topic["slug"])] = difficulty_scores(result)
+            print(f"{source:>18} {topic['slug']:<24} {result['relative_difficulty']}", flush=True)
 
     summary = summarize(scores, models)
     if args.out:
         args.out.write_text(json.dumps({"summary": summary, "reports": reports}, indent=1) + "\n")
     print(json.dumps(summary, indent=1))
-    print("\nshare of pairs where the AI text scores more LLM-like (paired / auc):")
+    print("\nshare of pairs where the AI text scores harder to read (paired / auc):")
     for name, row in summary.items():
         cells = "  ".join(
             f"{group} {cell['paired']['rate']:.2f}/{cell['auc']:.2f}" for group, cell in row.items()

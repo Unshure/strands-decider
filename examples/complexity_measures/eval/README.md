@@ -30,8 +30,9 @@ strands-decider serve StrandsAgents/strands-decider-E4B-gemma4-v2-2611 --port 80
 python examples/complexity_measures/eval/run_eval.py
 ```
 
-`--score distance_from_human` ranks the pair by distance from the human baseline instead of
-`overall_difficulty`. `--no-decider` runs parse-only, without a server.
+`--score relative_difficulty` ranks the pair by `relative_difficulty`, the paper's features
+placed against the human baseline, instead of `overall_difficulty`. `--no-decider` runs
+parse-only, without a server.
 
 Exits `0` if every pair's prediction matches the label, non-zero otherwise. The JSON
 output names which pair disagreed and what the two scores were, so you can see whether
@@ -39,15 +40,15 @@ a tweak to weights, prompts, or thresholds helped or hurt.
 
 ## Human against AI text
 
-`human_vs_ai.py` asks whether the scorer ranks AI-written text above human text on the same
-topic. It reads a local `human_vs_ai/` folder, which git ignores because scoring a document
-never needs it: `topics.jsonl`, the lead section of each topic's Wikipedia article as of its
-last revision before 2020 (`human/<slug>.txt`), and a lead of the same length per topic from
-each model (`ai/<model>/<slug>.txt`). The set used so far has 20 topics and leads from Claude
-Opus 5.5, Claude Sonnet 5.5 and GPT 5.6 Terra. For `distance_from_human` and every feature, the
-script reports how often the AI text scores more LLM-like than the human text on the same
-topic (with a sign test), and how often a random AI text outscores a random human one (ROC
-AUC, the single-document question):
+`human_vs_ai.py` asks whether the scorer finds AI-written text harder to read than human text
+on the same topic, as the paper does. It reads a local `human_vs_ai/` folder, which git
+ignores because scoring a document never needs it: `topics.jsonl`, the lead section of each
+topic's Wikipedia article as of its last revision before 2020 (`human/<slug>.txt`), and a
+lead of the same length per topic from each model (`ai/<model>/<slug>.txt`). The set used so
+far has 20 topics and leads from Claude Opus 5.5, Claude Sonnet 5.5 and GPT 5.6 Terra. For
+`relative_difficulty` and every feature, the script reports how often the AI text scores
+harder than the human text on the same topic (with a sign test), and how often a random AI
+text outscores a random human one (ROC AUC, the single-document question):
 
 ```bash
 python examples/complexity_measures/eval/human_vs_ai.py --out /tmp/human_vs_ai.json

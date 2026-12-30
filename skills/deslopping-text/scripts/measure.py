@@ -22,7 +22,7 @@ Deterministic (parse-only):
   book she read").
 - **Stacked noun compounds.** Maximal `compound` chains holding three or more common nouns.
 - **Word surprisal.** Mean `9 - zipf_frequency` from `wordfreq`. Reported and used for the
-  reading load, but left out of `distance_from_human` now that the n-gram measures exist.
+  reading load, but left out of `relative_difficulty` now that the n-gram measures exist.
 
 Hybrid (parse surfaces candidates, decider judges them):
 
@@ -42,9 +42,9 @@ state is read once ([designs/inference.md](../../../designs/inference.md#asking-
 The report has `size`, raw `totals`, `rates` in the paper's units (per 1k words or per 1k
 sentences), `human_comparison` (each rate against the human baseline in
 `baselines/wikitext103.json`, built by `examples/complexity_measures/baseline.py`), and
-`distance_from_human`, the mean of those comparisons in standard deviations. **Flesch Reading
-Ease**, **reading load** and `overall_difficulty` are this example's own additions, not the
-paper's.
+`relative_difficulty`, the mean of those comparisons in standard deviations, where higher is
+harder to read. **Flesch Reading Ease**, **reading load** and `overall_difficulty` are this
+example's own additions, not the paper's.
 
 Run it on a file:
 
@@ -254,21 +254,19 @@ DEP_LENGTH_BINS = ((1, 5), (6, 10), (11, 15), (16, 20), (21, 30))
 Sentences over 30 words are left out of dependency length.
 """
 
-LLM_DIRECTION: dict[str, int] = {
-    "object_relatives_with_relativizer_per_1k_words": -1,
-    "object_relatives_without_relativizer_per_1k_words": 1,
-    "denominal_verbs_per_1k_sentences": 1,
-    "inanimate_animate_pairs_per_1k_sentences": 1,
-    "dependency_length": 1,
-    "stacked_noun_compounds_per_1k_words": 1,
-    "unattested_pairs_per_1k_pairs": 1,
-    "trigram_perplexity": 1,
-}
-"""The direction in which the paper finds LLM text departs from human text, per rate.
-
-Models drop the optional relativizer, so fewer object relatives *with* one is the LLM-like
-direction. Only these rates enter `distance_from_human`; `mean_word_surprisal` is reported
-but left out.
+DIFFICULTY_RATES: tuple[str, ...] = (
+    "object_relatives_with_relativizer_per_1k_words",
+    "object_relatives_without_relativizer_per_1k_words",
+    "denominal_verbs_per_1k_sentences",
+    "inanimate_animate_pairs_per_1k_sentences",
+    "dependency_length",
+    "stacked_noun_compounds_per_1k_words",
+    "unattested_pairs_per_1k_pairs",
+    "trigram_perplexity",
+)
+"""The rates that enter `relative_difficulty`, each harder to read the higher it goes (paper,
+Section 3.1). An object relative counts with or without its relativizer: either is harder
+than a subject relative. `mean_word_surprisal` is reported but left out.
 """
 
 
@@ -921,12 +919,12 @@ def compare(doc_rates: Mapping[str, float | None], baseline: Mapping[str, Any]) 
     `z` is standard deviations from the human mean. `percentile` is the share of human
     documents below the value, counting ties as half. `rank_z` turns that rank into standard
     normal units, so it stays within about ±2.65 for 121 documents: a feature where most human
-    documents score 0 cannot swamp the rest the way its `z` can. `distance_from_human` averages
-    `rank_z`, signed so that positive is the LLM-like direction (`LLM_DIRECTION`), over every
-    rate both sides have.
+    documents score 0 cannot swamp the rest the way its `z` can. `relative_difficulty` averages
+    `rank_z` over every rate in `DIFFICULTY_RATES` both sides have: 0 is a typical human
+    document, and higher is harder to read.
     """
     features: dict[str, dict[str, float]] = {}
-    for name in LLM_DIRECTION:
+    for name in DIFFICULTY_RATES:
         value = doc_rates.get(name)
         human = baseline["features"].get(name)
         if value is None or human is None:
@@ -943,10 +941,11 @@ def compare(doc_rates: Mapping[str, float | None], baseline: Mapping[str, Any]) 
             "percentile": round(100 * rank / len(values), 1),
             "rank_z": round(statistics.NormalDist().inv_cdf((rank + 0.5) / (len(values) + 1)), 2),
         }
-    signed = [LLM_DIRECTION[name] * f["rank_z"] for name, f in features.items()]
     return {
         "features": features,
-        "distance_from_human": round(statistics.fmean(signed), 2) if signed else None,
+        "relative_difficulty": (
+            round(statistics.fmean(f["rank_z"] for f in features.values()), 2) if features else None
+        ),
     }
 
 
@@ -998,7 +997,7 @@ def report(
         "rates": doc_rates,
         "human_baseline": baseline["corpus"],
         "human_comparison": comparison["features"],
-        "distance_from_human": comparison["distance_from_human"],
+        "relative_difficulty": comparison["relative_difficulty"],
         "short_document": counts.rate_words < MIN_WORDS,
         "flesch_reading_ease": round(flesch, 2),
         "reading_load": round(load, 2),

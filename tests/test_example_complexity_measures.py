@@ -178,20 +178,20 @@ def _baseline() -> dict[str, Any]:
     }
 
 
-def test_compare_signs_distance_toward_llm_direction() -> None:
-    # More stacked nouns than humans is LLM-like (+); fewer relativizers is LLM-like too.
+def test_relative_difficulty_counts_relativized_object_relatives_as_harder() -> None:
+    # Every rate is harder the higher it goes, object relatives with "that" included.
     result = m.compare(
         {
             "stacked_noun_compounds_per_1k_words": 3.0,
-            "object_relatives_with_relativizer_per_1k_words": 0.0,
+            "object_relatives_with_relativizer_per_1k_words": 3.0,
         },
         _baseline(),
     )
     stacked = result["features"]["stacked_noun_compounds_per_1k_words"]
     relativizer = result["features"]["object_relatives_with_relativizer_per_1k_words"]
-    assert stacked["rank_z"] > 0 > relativizer["rank_z"]
     assert stacked["percentile"] == 87.5  # 3 below, 1 tied counted as half, of 4
-    assert result["distance_from_human"] == pytest.approx(stacked["rank_z"])
+    assert relativizer["rank_z"] == stacked["rank_z"] > 0
+    assert result["relative_difficulty"] == pytest.approx(stacked["rank_z"])
 
 
 def test_rank_z_bounds_zero_heavy_features() -> None:
@@ -205,7 +205,7 @@ def test_rank_z_bounds_zero_heavy_features() -> None:
     assert zero["percentile"] == 45.0  # ties with nine zeros count as half, not "90th"
 
 
-def test_compare_leaves_word_surprisal_out_of_the_distance() -> None:
+def test_compare_leaves_word_surprisal_out_of_relative_difficulty() -> None:
     baseline = _baseline()
     baseline["features"] = {
         "mean_word_surprisal": {"values": [3.0, 3.5]},

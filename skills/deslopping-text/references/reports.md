@@ -14,7 +14,7 @@ sentence followed by `=> kind: detail` for each reason, and then the rare words.
 | `totals` | the count of each feature |
 | `rates` | the paper's rates per 1,000 words or per 1,000 sentences |
 | `human_comparison` | each rate placed among the human documents in `scripts/baselines/wikitext103.json` |
-| `distance_from_human` | the mean of those placements, in standard-normal units; positive is more LLM-like |
+| `relative_difficulty` | the mean of those placements, in standard-normal units: 0 is a typical human document, and higher is harder to read |
 | `short_document` | true under 200 words, where a few hits swing every rate |
 | `size` | the tokens, sentences and words scored |
 

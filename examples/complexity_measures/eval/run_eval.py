@@ -40,12 +40,12 @@ from measure import (  # noqa: E402
     warn_if_parser_differs,
 )
 
-SAME_TOLERANCE = {"overall_difficulty": 0.15, "distance_from_human": 0.1}
+SAME_TOLERANCE = {"overall_difficulty": 0.15, "relative_difficulty": 0.1}
 """Scores closer than this count as a `same` verdict.
 
 `overall_difficulty` lives on a 0-10 scale, so 0.15 is ~1.5 % of range — tight enough to
 register the hand-rewrite gap in the vllm-inference-flow pair (0.27 points) without
-flipping on round-off. `distance_from_human` is in standard deviations of the human corpus.
+flipping on round-off. `relative_difficulty` is in standard deviations of the human corpus.
 """
 
 
@@ -97,8 +97,8 @@ def main(argv: list[str] | None = None) -> int:
                 "correct": hit,
                 "a_overall": a["overall_difficulty"],
                 "b_overall": b["overall_difficulty"],
-                "a_distance_from_human": a["distance_from_human"],
-                "b_distance_from_human": b["distance_from_human"],
+                "a_relative_difficulty": a["relative_difficulty"],
+                "b_relative_difficulty": b["relative_difficulty"],
                 "a_reading_load": a["reading_load"],
                 "b_reading_load": b["reading_load"],
                 "a_flesch": a["flesch_reading_ease"],

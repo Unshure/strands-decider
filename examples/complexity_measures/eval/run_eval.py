@@ -28,6 +28,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "skills" / "deslopping-text" / "scripts"))
 
 from measure import (  # noqa: E402
+    BASELINE,
     SPACY_MODEL,
     HttpDecider,
     NgramModel,
@@ -69,16 +70,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dataset", type=Path, default=HERE / "dataset.jsonl")
     parser.add_argument("--spacy-model", default=SPACY_MODEL)
     parser.add_argument("--score", choices=sorted(SAME_TOLERANCE), default="overall_difficulty")
+    parser.add_argument("--baseline", type=Path, default=BASELINE, help="human baseline JSON")
     parser.add_argument(
         "--no-decider", action="store_true", help="skip the two decider-judged features"
     )
     args = parser.parse_args(argv)
 
     nlp = load_nlp(args.spacy_model)
-    baseline = load_baseline()
+    baseline = load_baseline(args.baseline)
     warn_if_parser_differs(args.spacy_model, baseline)
     decider = None if args.no_decider else HttpDecider()
-    ngrams = load_ngrams(baseline)
+    ngrams = load_ngrams(baseline, args.baseline)
     pairs = [json.loads(line) for line in args.dataset.read_text().splitlines() if line.strip()]
 
     rows: list[dict] = []

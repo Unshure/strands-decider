@@ -5,11 +5,12 @@ n-gram reference go in its `baselines/` folder by default.
 
 With no arguments, the script downloads the test and validation splits of WikiText-103
 (Wikipedia Good and Featured articles, released 2016, before LLM-written text) from the Hugging
-Face Hub and scores every article. Pass your own files to build a baseline for another genre,
-such as human-written design docs:
+Face Hub and scores every article. Pass your own files or folders to build a baseline for
+another genre, such as human-written design docs. Each is prepared as `measure.py` prepares a
+document, and a folder gives every markdown and text file under it:
 
     python examples/complexity_measures/baseline.py                      # WikiText-103
-    python examples/complexity_measures/baseline.py docs/*.md --name design-docs \\
+    python examples/complexity_measures/baseline.py docs/ --name design-docs --no-ngrams \\
         --out skills/deslopping-text/scripts/baselines/design-docs.json
 
 The output holds the share of dependency arcs in each sentence-length bin (the weights the
@@ -21,8 +22,9 @@ decider features from an earlier baseline of the same documents instead.
 
 The n-gram features are scored against a reference built once from WikiText-103's training
 text, without the articles titled like a baseline article (`--build-ngrams`, about a minute
-after a 157 MB download). Pass `--no-ngrams` to leave them out, as for a genre with no
-reference yet.
+after a 157 MB download). `--build-ngrams` with files or folders builds the reference from them
+instead, as `docs_corpus.py` describes for software docs; keep the documents the baseline
+scores out of it. Pass `--no-ngrams` to leave the n-gram features out.
 WikiText needs `pyarrow`.
 """
 
@@ -39,7 +41,7 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
-import spacy
+from spacy.language import Language
 from spacy.tokens import Doc
 
 sys.path.insert(
@@ -51,12 +53,14 @@ from measure import (
     DEP_LENGTH_BINS,
     MIN_WORDS,
     SPACY_MODEL,
+    Counts,
     HttpDecider,
+    _prepare,
+    load_nlp,
     mark_placeholders,
     measure,
+    prepare,
     rates,
-    strip_fenced_code,
-    strip_inline_code,
 )
 from ngrams import NgramModel, corpus_sentences
 
@@ -66,6 +70,10 @@ SAMPLE_SEED = 0
 DECIDER_FEATURES = ("denominal_verbs_per_1k_sentences", "inanimate_animate_pairs_per_1k_sentences")
 """The columns `--decider-from` copies."""
 
+TEXT_SUFFIXES = (".md", ".markdown", ".mdx", ".txt")
+"""The files a folder argument gives."""
+
+WIKITEXT_NAME = "WikiText-103 test+validation (Wikipedia, 2016)"
 WIKITEXT = "https://huggingface.co/datasets/Salesforce/wikitext/resolve/main/wikitext-103-raw-v1/{}"
 WIKITEXT_FILES = {
     "test": ["test-00000-of-00001.parquet"],
@@ -169,18 +177,50 @@ def build_ngrams(path: Path, max_words: int) -> NgramModel:
     return model
 
 
-def noun_dominant_lemmas(docs: list[Doc]) -> list[str]:
-    """Lemmas the corpus uses more often as a noun than as a verb: the denominal prefilter."""
-    nouns: Counter[str] = Counter()
-    verbs: Counter[str] = Counter()
-    for doc in docs:
-        for t in doc:
-            if t.lemma_.isalpha():
-                if t.pos_ == "NOUN":
-                    nouns[t.lemma_.lower()] += 1
-                elif t.pos_ == "VERB":
-                    verbs[t.lemma_.lower()] += 1
-    return sorted(lemma for lemma, n in nouns.items() if n > verbs[lemma])
+def document_files(paths: Sequence[Path]) -> list[Path]:
+    """`paths`, with each folder replaced by the markdown and text files under it."""
+    files: list[Path] = []
+    for path in paths:
+        if path.is_dir():
+            files += sorted(f for f in path.rglob("*") if f.suffix in TEXT_SUFFIXES and f.is_file())
+        else:
+            files.append(path)
+    return files
+
+
+def build_ngrams_from(files: Sequence[Path], path: Path, source: str) -> NgramModel:
+    """Count `files`, prepared as `measure.py` prepares a document; save the model.
+
+    Inline code becomes the word `code` here, where the scorer skips it instead, so the
+    reference holds a few pairs and trigrams with `code` that no document is checked for.
+    """
+    texts = [prepare(f.read_text()) for f in files]
+    model = NgramModel.build(corpus_sentences(texts))
+    model.info = {
+        "source": source,
+        "documents": len(texts),
+        "words": sum(len(t.split()) for t in texts),
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    model.save(path)
+    return model
+
+
+def parsed(nlp: Language, prepared: Sequence[tuple[str, list[int]]]) -> Iterator[Doc]:
+    """Parse each `_prepare` result in turn, with its inline-code placeholders marked."""
+    for doc, starts in nlp.pipe(prepared, as_tuples=True, batch_size=8):
+        yield mark_placeholders(doc, starts)
+
+
+def count_lemmas(doc: Doc, nouns: Counter[str], verbs: Counter[str]) -> None:
+    """Add `doc`'s noun and verb uses of each lemma. The lemmas used more often as a noun than
+    as a verb are the denominal prefilter."""
+    for t in doc:
+        if t.lemma_.isalpha():
+            if t.pos_ == "NOUN":
+                nouns[t.lemma_.lower()] += 1
+            elif t.pos_ == "VERB":
+                verbs[t.lemma_.lower()] += 1
 
 
 def earlier_features(path: Path, corpus: dict[str, Any], noun_lemmas: str) -> dict[str, Any]:
@@ -207,8 +247,10 @@ def earlier_features(path: Path, corpus: dict[str, Any], noun_lemmas: str) -> di
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("documents", nargs="*", type=Path, help="default: WikiText-103")
-    parser.add_argument("--name", default="WikiText-103 test+validation (Wikipedia, 2016)")
+    parser.add_argument(
+        "documents", nargs="*", type=Path, help="files or folders; default: WikiText-103"
+    )
+    parser.add_argument("--name", help="the corpus's name in the output; default: the paths")
     parser.add_argument("--out", type=Path, default=BASELINE)
     parser.add_argument("--spacy-model", default=SPACY_MODEL)
     source = parser.add_mutually_exclusive_group()
@@ -232,12 +274,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--build-ngrams",
         action="store_true",
-        help="build the n-gram reference from WikiText-103's training text into --ngrams, then exit",
+        help="build the n-gram reference into --ngrams, from the documents or else from "
+        "WikiText-103's training text, then exit",
     )
     parser.add_argument("--ngram-words", type=int, default=NGRAM_WORDS, metavar="N")
     args = parser.parse_args(argv)
+    files = document_files(args.documents)
+    name = args.name or (" ".join(p.name for p in args.documents) or WIKITEXT_NAME)
     if args.build_ngrams:
-        model = build_ngrams(args.ngrams, args.ngram_words)
+        if files:
+            model = build_ngrams_from(files, args.ngrams, name)
+        else:
+            model = build_ngrams(args.ngrams, args.ngram_words)
         print(json.dumps(model.info, indent=2))
         print(f"wrote {args.ngrams}")
         return 0
@@ -253,30 +301,31 @@ def main(argv: list[str] | None = None) -> int:
             )
         ngrams = NgramModel.load(args.ngrams)
 
-    raw = [p.read_text() for p in args.documents] if args.documents else wikitext_articles()
-    prepared = [strip_inline_code(strip_fenced_code(text)) for text in raw]
+    raw = [f.read_text() for f in files] if args.documents else wikitext_articles()
+    prepared = [_prepare(text) for text in raw]
 
-    nlp = spacy.load(args.spacy_model)
-    docs = [
-        mark_placeholders(doc, starts)
-        for doc, starts in nlp.pipe(prepared, as_tuples=True, batch_size=8)
-    ]
-    noun_lemmas = noun_dominant_lemmas(docs)
-    prefilter = frozenset(noun_lemmas)
-    kept = [
-        (doc, c) for doc in docs if (c := measure(doc, None, ngrams=ngrams)).rate_words >= MIN_WORDS
-    ]
+    nlp = load_nlp(args.spacy_model)
+    nouns: Counter[str] = Counter()
+    verbs: Counter[str] = Counter()
+    kept: list[tuple[int, Counts]] = []  # (index into `prepared`, counts without the decider)
+    for i, doc in enumerate(parsed(nlp, prepared)):
+        count_lemmas(doc, nouns, verbs)
+        if (c := measure(doc, None, ngrams=ngrams)).rate_words >= MIN_WORDS:
+            kept.append((i, c))
+    noun_lemmas = sorted(lemma for lemma, n in nouns.items() if n > verbs[lemma])
     arcs = [sum(c.dep_bin_arcs[i] for _, c in kept) for i in range(len(DEP_LENGTH_BINS))]
     weights = [round(a / sum(arcs), 4) for a in arcs]
 
     total = len(kept)
     if args.sample:
         kept = random.Random(SAMPLE_SEED).sample(kept, min(args.sample, total))
-    decider = HttpDecider() if args.decider else None
-    counts = [
-        c if decider is None else measure(doc, decider, noun_lemmas=prefilter, ngrams=ngrams)
-        for doc, c in kept
-    ]
+    counts = [c for _, c in kept]
+    if args.decider:  # parse again rather than hold every parse in memory
+        decider, prefilter = HttpDecider(), frozenset(noun_lemmas)
+        counts = [
+            measure(doc, decider, noun_lemmas=prefilter, ngrams=ngrams)
+            for doc in parsed(nlp, [prepared[i] for i, _ in kept])
+        ]
     per_doc = [rates(c, weights) for c in counts]
     features = {
         name: {"values": sorted(v for d in per_doc if (v := d[name]) is not None)}
@@ -285,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
     }
 
     corpus = {
-        "name": args.name,
+        "name": name,
         "documents": len(counts),
         "sampled_from": total if args.sample else None,
         "words": sum(c.rate_words for c in counts),

@@ -158,6 +158,53 @@ def test_inline_code_placeholders_are_not_words(nlp: Any) -> None:
     assert with_code.rate_words == plain.rate_words - 2
 
 
+def test_prepare_drops_markup_a_reader_does_not_see() -> None:
+    text = (
+        "---\ntitle: Setup\n---\n"
+        "Read [the guide](https://x.dev/guide) first.<br>\n\n"
+        "![diagram](d.png)\n\n"
+        "| a | b |\n|---|---|\n\n"
+        "[guide]: https://x.dev/guide\n\n"
+        "<pre>raw code</pre>\n\n"
+        "> ```py\n> x = 1\n> ```\n"
+    )
+    assert m.prepare(text).split() == ["Read", "the", "guide", "first."]
+
+
+def test_docs_corpus_clean_keeps_the_text_a_reader_sees() -> None:
+    from examples.complexity_measures import docs_corpus as d
+
+    page = (
+        "+++\ntitle = 'Pods'\n+++\n"
+        "## Pods {#pods}\n\n"
+        'A {{< glossary_tooltip text="Pod" term_id="pod" >}} runs {{< param "version" >}}.\n'
+        "{{< note >}}\n"
+        "!!! tip\n"
+        "Set {{ site.name }} and use `{x}` here{: .note}.\n\n"
+        "\tcode := 1\n"
+    )
+    assert m.prepare(d.clean(page)).split() == (
+        "Pods A Pod runs code. Set code and use code here.".split()
+    )
+    esm = "import X from 'y'\n\nText."
+    assert d.clean(esm, mdx=True).split() == ["Text."]
+    assert d.clean(esm).split()[0] == "import"  # a markdown line that starts with "import"
+
+
+def test_baseline_reads_folders_and_builds_a_reference_from_them(tmp_path: Path) -> None:
+    from examples.complexity_measures import baseline as b
+
+    (tmp_path / "docs" / "sub").mkdir(parents=True)
+    (tmp_path / "docs" / "a.md").write_text("The cat sat on the mat.")
+    (tmp_path / "docs" / "sub" / "b.txt").write_text("Use `x` to start.")
+    (tmp_path / "docs" / "c.png").write_bytes(b"")
+    files = b.document_files([tmp_path / "docs"])
+    assert [f.name for f in files] == ["a.md", "b.txt"]
+    model = b.build_ngrams_from(files, tmp_path / "ref.npz", "toy docs")
+    assert model.info == {"source": "toy docs", "documents": 2, "words": 10}
+    assert ng.NgramModel.load(tmp_path / "ref.npz").info == model.info
+
+
 def test_measure_without_decider_leaves_hybrid_features_out(nlp: Any) -> None:
     counts = m.measure(nlp("The function swallows the error."), None)
     assert counts.denominal_verbs is None

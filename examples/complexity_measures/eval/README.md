@@ -31,7 +31,8 @@ python examples/complexity_measures/eval/run_eval.py
 ```
 
 `--score relative_difficulty` ranks the pair by `relative_difficulty`, the paper's features
-placed against the human baseline, instead of `overall_difficulty`. `--no-decider` runs
+placed against the human baseline, instead of `overall_difficulty`. `--baseline` names another
+baseline, such as `skills/deslopping-text/scripts/baselines/docs.json`. `--no-decider` runs
 parse-only, without a server.
 
 Exits `0` if every pair's prediction matches the label, non-zero otherwise. The JSON

@@ -7,7 +7,8 @@ The features come from Clark, Martin & Mahowald (2026), *"Why is AI-generated la
 to understand?"* Four are read off a spaCy parse, two come from a trigram model of human text,
 and two ask a Strands Decider server a `noul` question per candidate the parse surfaces.
 
-N-gram (`ngrams.py`, against WikiText-103 training text):
+N-gram (`ngrams.py`, against the reference the baseline names: WikiText-103 training text, or
+software docs for `baselines/docs.json`):
 
 - **Unattested pairs.** Adjacent word pairs the reference never has, per 1,000 pairs.
 - **Trigram perplexity.** Modified Kneser-Ney smoothing, as in the paper's KenLM models.
@@ -40,8 +41,9 @@ One decider request per sentence, batching every `noul` question that sentence r
 state is read once ([designs/inference.md](../../../designs/inference.md#asking-many-questions-is-nearly-free)).
 
 The report has `size`, raw `totals`, `rates` in the paper's units (per 1k words or per 1k
-sentences), `human_comparison` (each rate against the human baseline in
-`baselines/wikitext103.json`, built by `examples/complexity_measures/baseline.py`), and
+sentences), `human_comparison` (each rate against a human baseline built by
+`examples/complexity_measures/baseline.py`: `baselines/wikitext103.json` by default, or
+`--baseline baselines/docs.json` for software docs), and
 `relative_difficulty`, the mean of those comparisons in standard deviations, where higher is
 harder to read. **Flesch Reading Ease**, **reading load** and `overall_difficulty` are this
 example's own additions, not the paper's.
@@ -83,8 +85,10 @@ except ImportError:
     zipf_frequency = None
 
 try:
+    from .extractors._common import inline_markdown
     from .ngrams import NgramModel, NgramScore, sentences
 except ImportError:  # run as a script, or imported with this directory on sys.path
+    from extractors._common import inline_markdown
     from ngrams import NgramModel, NgramScore, sentences
 
 
@@ -115,8 +119,11 @@ MIN_WORDS = 200
 """Below this, a handful of hits swings every rate: the baseline skips such documents, and the
 report marks them `short_document`."""
 
-_FENCED_CODE = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1[ \t]*$", re.DOTALL | re.MULTILINE)
-"""A markdown fenced code block: ```…``` or ~~~…~~~, with matching fence lengths.
+_FENCED_CODE = re.compile(
+    r"^[ \t]*(?:>[ \t]*)*(`{3,}|~{3,}).*?^[ \t]*(?:>[ \t]*)*\1[ \t]*$", re.DOTALL | re.MULTILINE
+)
+"""A markdown fenced code block: ```…``` or ~~~…~~~, with matching fence lengths, also inside a
+blockquote (`> ```…`).
 
 Stripping before parsing keeps diagram and code noise out of the sentence splitter, which
 otherwise reads a Mermaid block as one giant sentence and inflates every count.
@@ -190,6 +197,23 @@ def strip_markdown(text: str) -> str:
     return "\n".join(lines)
 
 
+_FRONT_MATTER = re.compile(r"\A---[ \t]*\n.*?\n---[ \t]*\n", re.DOTALL)
+_LINK_DEFINITION = re.compile(r"^[ \t]{0,3}\[[^\]\n]+\]:[ \t]+\S.*$", re.MULTILINE)
+_TABLE_ROW = re.compile(r"^[ \t]*\|.*$", re.MULTILINE)
+_NON_PROSE_ELEMENT = re.compile(
+    r"<(script|style|pre)\b[^>]*>.*?</\1\s*>", re.DOTALL | re.IGNORECASE
+)
+
+
+def strip_markup(text: str) -> str:
+    """Drop what a reader of rendered markdown does not read as prose: YAML front matter, link
+    definitions, table rows, scripts, styles, `<pre>` blocks, HTML tags and comments, and
+    images. Links keep their text."""
+    for pattern in (_FRONT_MATTER, _LINK_DEFINITION, _TABLE_ROW, _NON_PROSE_ELEMENT):
+        text = pattern.sub("", text)
+    return inline_markdown(text)
+
+
 _MARK = "\x00"
 """Put in front of each placeholder while `strip_markdown` runs, to find its offset after."""
 
@@ -199,12 +223,13 @@ def _prepare(text: str) -> tuple[str, list[int]]:
     clean, starts = strip_inline_code(strip_fenced_code(text.replace(_MARK, "")))
     bounds = [0, *starts, len(clean)]
     marked = _MARK.join(clean[a:b] for a, b in pairwise(bounds))
-    pieces = strip_markdown(marked).split(_MARK)
+    pieces = strip_markdown(strip_markup(marked)).split(_MARK)
     return "".join(pieces), list(accumulate(len(p) for p in pieces[:-1]))
 
 
 def prepare(text: str) -> str:
-    """Every preprocessing step, in order: fenced code, inline code, then markdown markers."""
+    """Every preprocessing step, in order: fenced code, inline code, markup, then markdown
+    markers."""
     return _prepare(text)[0]
 
 
@@ -890,9 +915,9 @@ def load_ngrams(baseline: Mapping[str, Any], baseline_path: Path = BASELINE) -> 
     path = baseline_path.with_name(reference["file"])
     if not path.exists():
         print(
-            f"warning: no n-gram reference at {path}, so the n-gram features are skipped. "
-            "Build it once with:\n    python examples/complexity_measures/baseline.py "
-            "--build-ngrams",
+            f"warning: no n-gram reference at {path}, so the n-gram features are skipped. It "
+            f"holds {reference['source']}; examples/complexity_measures/README.md says how to "
+            "build it.",
             file=sys.stderr,
         )
         return None

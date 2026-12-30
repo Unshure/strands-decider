@@ -4,8 +4,9 @@
 
 The code lives in the [`deslopping-text` skill](../../skills/deslopping-text/SKILL.md), in
 `skills/deslopping-text/scripts/`, so an agent can run it from the skill: `measure.py`,
-`ngrams.py` and the human baseline in `baselines/`. This folder holds `baseline.py`, which
-builds that baseline, the eval set, the sample text and the proposal for a GitHub workflow.
+`ngrams.py` and the human baselines in `baselines/`, one of Wikipedia articles and one of
+software docs. This folder holds `baseline.py`, which builds them, `docs_corpus.py`, which
+fetches the docs, the eval set, the sample text and the proposal for a GitHub workflow.
 
 `measure.py` scores a text on eight psycholinguistic complexity features from
 [Clark, Martin & Mahowald (2026), *Why is AI-generated language so hard to understand?*](https://arxiv.org/html/2610.29162v1),
@@ -208,6 +209,76 @@ as right. The labels come from one reader, not trained annotators.
   invaded"). Common nouns, "it"/"this"-type pronouns, inline code and untagged or product
   names ("vLLM knows") are.
 
+## The software-docs baseline
+
+Docs are not Wikipedia: they stack more nouns and use more word pairs Wikipedia never has, so
+against the Wikipedia baseline a docs page sits above every article on those measures and a
+rewrite's gains there do not register. `skills/deslopping-text/scripts/baselines/docs.json`
+places a page among 524 pages of human-written software docs instead:
+
+```bash
+python skills/deslopping-text/scripts/measure.py page.md --no-decider \
+    --baseline skills/deslopping-text/scripts/baselines/docs.json
+```
+
+`docs_corpus.py` fetches the docs folders of 17 projects, each at its last commit before 30
+November 2022, when ChatGPT was released, and drops their site generators' syntax. Then
+`measure.py` prepares each page as it prepares any document. Eight projects make the n-gram
+reference (`docs-ngrams.npz`, 2,342 pages and 2.66M words, built locally and git-ignored) and
+the other nine the baseline, so the reference has never seen the baseline's projects, just as
+it has never seen the page you score. The baseline is parsed with `en_core_web_sm`, the CLI
+default, and has no decider features. Rebuild both:
+
+```bash
+python examples/complexity_measures/docs_corpus.py
+python examples/complexity_measures/baseline.py --build-ngrams \
+    --ngrams skills/deslopping-text/scripts/baselines/docs-ngrams.npz \
+    --name "8 software-docs projects before 2022-11-30 (docs_corpus.py reference split)" \
+    ~/.cache/strands-decider/docs/corpus/reference
+python examples/complexity_measures/baseline.py ~/.cache/strands-decider/docs/corpus/baseline \
+    --spacy-model en_core_web_sm \
+    --ngrams skills/deslopping-text/scripts/baselines/docs-ngrams.npz \
+    --name "Software docs: 9 projects before 2022-11-30 (docs_corpus.py baseline split)" \
+    --out skills/deslopping-text/scripts/baselines/docs.json
+```
+
+| Project | Repository | License | Used for | Pages | Words |
+| --- | --- | --- | --- | --- | --- |
+| Rust RFCs | rust-lang/rfcs | MIT or Apache-2.0 | reference | 529 | 784,631 |
+| Swift Evolution | apple/swift-evolution | Apache-2.0 | reference | 378 | 568,158 |
+| Kubernetes docs | kubernetes/website | CC BY 4.0 | reference | 413 | 362,886 |
+| Docker docs | docker/docs | Apache-2.0 | reference | 527 | 388,878 |
+| The Rust Book | rust-lang/book | MIT or Apache-2.0 | reference | 105 | 148,501 |
+| The Cargo Book | rust-lang/cargo | MIT or Apache-2.0 | reference | 42 | 51,437 |
+| rustc dev guide | rust-lang/rustc-dev-guide | MIT or Apache-2.0 | reference | 151 | 136,549 |
+| Angular guides | angular/angular | CC BY 4.0 | reference | 197 | 222,604 |
+| FastAPI | tiangolo/fastapi | MIT | baseline | 100 | 82,944 |
+| Hugging Face Transformers | huggingface/transformers | Apache-2.0 | baseline | 60 | 73,770 |
+| Vue guide | vuejs/docs | MIT | baseline | 52 | 50,726 |
+| React docs | reactjs/reactjs.org | CC BY 4.0 | baseline | 87 | 80,709 |
+| Electron tutorials | electron/electron | MIT | baseline | 63 | 39,121 |
+| spaCy usage guides | explosion/spaCy | MIT | baseline | 23 | 62,408 |
+| Pydantic | pydantic/pydantic | MIT | baseline | 23 | 22,205 |
+| Go design proposals | golang/proposal | BSD-3-Clause | baseline | 99 | 258,444 |
+| Deno manual | denoland/manual | MIT | baseline | 132 | 52,063 |
+
+The commits are in `docs_corpus.py`. The baseline keeps the 524 pages with at least 200
+words. Its medians, with the middle 80% of pages, against Wikipedia's:
+
+| Feature | Wikipedia | Software docs |
+| --- | --- | --- |
+| Object relatives with a relativizer, per 1k words | 0.11 (0 to 1.27) | 0 (0 to 1.83) |
+| Object relatives without a relativizer, per 1k words | 0.45 (0 to 1.81) | 1.00 (0 to 3.77) |
+| Dependency length | 2.25 (2.16 to 2.36) | 2.19 (2.07 to 2.31) |
+| Stacked noun compounds, per 1k words | 1.68 (0 to 3.93) | 3.67 (0 to 9.12) |
+| Unattested pairs, per 1k pairs | 150 (101 to 212) | 202 (145 to 297) |
+| Trigram perplexity | 213 (118 to 337) | 189 (126 to 376) |
+
+The two are not fully comparable: Wikipedia was parsed with `en_core_web_trf` and scored
+against a 20M-word reference, the docs with `en_core_web_sm` against a 2.66M-word one. The
+smaller reference also misses some ordinary pairs, such as "handler can" and "for agents" in
+the Interventions page of the Strands docs.
+
 ## What you get
 
 Output for `sample.txt` with `--no-decider`, trimmed:
@@ -313,7 +384,7 @@ Not read yet:
 
 - **Not a replication.** The n-gram measures follow the paper's method with a 20M-word Wikipedia
   reference, which is probably much smaller than the paper's, so their absolute values are not
-  comparable with its Figure 5. Only the Wikipedia reference exists so far.
+  comparable with its Figure 5. The software-docs reference has 2.66M words.
 - **The difficulty is inferred, not measured.** The paper ties each feature to harder reading
   through the earlier studies in the table, and did not test readers on the texts it scored.
   Neither does this example.
@@ -321,8 +392,9 @@ Not read yet:
   several standard deviations: one noun stack in the 49-word plain policy paragraph puts it
   12 standard deviations above Wikipedia.
 - **Match the genre.** Wikipedia is the paper's reference for dependency length, but other
-  genres differ: in the paper, chat has a fifth of Wikipedia's stacked nouns. Build a baseline
-  from human writing of the genre you score, from before 2023 where you can.
+  genres differ: in the paper, chat has a fifth of Wikipedia's stacked nouns, and software
+  docs here have twice its stacked nouns. Score docs against `docs.json`, and build a baseline
+  from human writing of any other genre you score, from before 2023 where you can.
 - **Prompts and thresholds are illustrative.** The paper's classifier (Jev, a hosted API)
   is not this decider. The cutoffs were chosen for E4B on small labelled samples; tune the
   `noul` instructions and `INANIMATE_PRESENT` / `DENOMINAL_PRESENT` on your own labelled

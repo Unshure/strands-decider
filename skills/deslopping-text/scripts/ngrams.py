@@ -154,10 +154,18 @@ class NgramModel:
     def _contexts(
         keys: np.ndarray, counts: np.ndarray, d: Sequence[float]
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Per history: its key, its total count, and the mass its discounts set aside."""
-        unique, start = np.unique(keys >> BITS, return_index=True)
-        if not len(unique):
-            return unique, np.zeros(0), np.zeros(0)
+        """Per history: its key, its total count, and the mass its discounts set aside.
+
+        `keys` is sorted, so each history's n-grams sit together and its first one starts
+        where the history changes. Finding those starts directly avoids the sorted copies
+        `np.unique` makes, which matters for the 12M trigrams of the WikiText reference.
+        """
+        histories = keys >> BITS
+        if not len(histories):
+            return histories, np.zeros(0), np.zeros(0)
+        start = np.flatnonzero(np.r_[True, histories[1:] != histories[:-1]])
+        unique = histories[start]
+        del histories
         totals = np.add.reduceat(counts, start).astype(np.float64)
         return unique, totals, np.add.reduceat(_discount(counts, d), start)
 

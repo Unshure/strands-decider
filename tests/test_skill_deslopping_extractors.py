@@ -1,10 +1,17 @@
-"""Offline tests for examples/complexity_measures/extractors: what prose each file type yields."""
+"""Offline tests for skills/deslopping-text/scripts/extractors: what prose each file type yields."""
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 import pytest
 
-from examples.complexity_measures import extractors as ex
+sys.path.insert(
+    0, str(Path(__file__).resolve().parents[1] / "skills" / "deslopping-text" / "scripts")
+)
+
+import extractors as ex
 
 
 def keys(path: str, source: str) -> list[str]:
@@ -326,3 +333,33 @@ def test_fallback() -> None:
     ]
     assert ex.extract("LLAMA_CPP_REV", "c56be864a1b2\n") == []
     assert ex.extract("blob.weird", "abc\x00def") == []
+
+
+def test_mdx() -> None:
+    source = """import { Tabs } from '@theme/Tabs';
+export const meta = {
+  sidebar: true,
+};
+
+# Deploy
+
+{/* a note for editors */}
+The limit is {props.maxTokens} tokens, not `{literal}`.
+
+<Callout type="warning">
+Cold starts take minutes.
+</Callout>
+
+```jsx
+import X from "y";
+```
+"""
+    assert ex.for_path("docs/deploy.mdx").__name__.endswith("mdx_sections")
+    (block,) = ex.extract("deploy.mdx", source)
+    assert block.key == "Deploy"
+    assert block.line == 6
+    text = block.text
+    assert "@theme" not in text and "sidebar" not in text and "editors" not in text
+    assert "The limit is `props.maxTokens` tokens, not `{literal}`." in text
+    assert "Cold starts take minutes." in text
+    assert 'import X from "y";' in text  # fenced code is left for the scorer to drop

@@ -9,7 +9,8 @@ For each file the PR touches, an extractor from `extractors/` finds its prose:
   blocks, including Rust doc comments and JSDoc/TSDoc
 - shell, YAML (GitHub workflows), Dockerfiles, TOML, Terraform, Makefiles, Ruby and similar:
   `#` comment blocks; SQL and Lua: `--` comment blocks; HTML and XML: `<!-- -->` comments
-- markdown, reStructuredText and plain text: each section, by heading (tables are skipped)
+- markdown, MDX, reStructuredText and plain text: each section, by heading (tables are
+  skipped)
 - notebooks: markdown cells and code-cell comments
 - patches: the patch message, and the prose in the lines the patch adds
 - any other text file: `extractors/fallback.py` (binaries, lockfiles and data are skipped)
@@ -22,12 +23,12 @@ heading path), and failing that by similar text. Each added or changed block of 
 checked. The report lists each block's difficulty before and after (0-10, higher is harder),
 and the sentences flagged in the new version that were not flagged in the old one.
 
-    python examples/complexity_measures/review_pr.py https://github.com/OWNER/REPO/pull/123
-    python examples/complexity_measures/review_pr.py 123 --repo OWNER/REPO --post
+    python skills/deslopping-text/scripts/review_pr.py https://github.com/OWNER/REPO/pull/123
+    python skills/deslopping-text/scripts/review_pr.py 123 --repo OWNER/REPO
 
 It writes `report.md` and `report.json` to `--out`. In a GitHub workflow, upload that folder
-with `actions/upload-artifact`. `--post` creates the PR comment, or updates the one it made
-before. It reads the PR and posts with the `gh` CLI, so it uses your `gh auth`.
+with `actions/upload-artifact`. It reads the PR with the `gh` CLI, so it uses your `gh auth`.
+It only reads: it never writes to the PR.
 
 The noun-used-as-a-verb check runs the decider with `strands-decider ask`, so no server is
 needed. Every question in the PR goes into one `ask` call, because each call loads the model.
@@ -72,9 +73,6 @@ from measure import (
 
 Decider = AskDecider | HttpDecider
 
-MARKER = "<!-- complexity-measures:readability-report -->"
-"""The first line of the PR comment, so a later run finds and updates it."""
-
 MIN_WORDS = 25
 """Blocks shorter than this are not checked: one-line comments are not worth it, and scores
 are noise on short text."""
@@ -93,9 +91,6 @@ SIMILAR = 0.5
 """Two blocks whose names differ are the same block, edited, at this word-level similarity."""
 
 WEIGHTS = {**LOAD_WEIGHTS, "inanimate_animate_pairs": 0.0}
-
-COMMENT_LIMIT = 60_000
-"""GitHub refuses comments over 65,536 characters."""
 
 KIND_LABELS = {
     "long_dependency": "Long-range dependencies",
@@ -173,32 +168,6 @@ def file_at(repo: str, path: str, ref: str) -> str:
         "Accept: application/vnd.github.raw+json",
         f"repos/{repo}/contents/{quoted}?ref={ref}",
     )
-
-
-def post_comment(pr: PullRequest, body_path: Path) -> str:
-    """Update this user's earlier report comment on the PR, or create one. Returns its URL."""
-    me = gh("api", "user", "--jq", ".login").strip()
-    ids = gh(
-        "api",
-        f"repos/{pr.repo}/issues/{pr.number}/comments",
-        "--paginate",
-        "--jq",
-        f'.[] | select(.user.login == "{me}" and (.body | startswith("{MARKER}"))) | .id',
-    ).split()
-    if ids:
-        return gh(
-            "api",
-            "-X",
-            "PATCH",
-            f"repos/{pr.repo}/issues/comments/{ids[-1]}",
-            "-F",
-            f"body=@{body_path}",
-            "--jq",
-            ".html_url",
-        ).strip()
-    return gh(
-        "pr", "comment", str(pr.number), "--repo", pr.repo, "--body-file", str(body_path)
-    ).strip()
 
 
 # --------------------------------------------------------------------------- matching
@@ -440,7 +409,6 @@ def render(data: dict[str, Any]) -> str:
     items = data["items"]
     files = len({i["path"] for i in items})
     lines = [
-        MARKER,
         "## Readability of changed docs and comments",
         "",
         f"[#{pr['number']}]({pr['url']}) · `{pr['base'][:7]}` → `{pr['head'][:7]}` · "
@@ -499,13 +467,10 @@ def render(data: dict[str, Any]) -> str:
     checks = "all checks" if data["decider"] else "parse-based checks only, no decider"
     lines += [
         "",
-        f"<sub>Advisory. Scored by `examples/complexity_measures/review_pr.py` ({checks}). "
+        f"<sub>Advisory. Scored by `skills/deslopping-text/scripts/review_pr.py` ({checks}). "
         f"{data['short']} changed blocks under {data['min_words']} words were not checked.</sub>",
     ]
-    body = "\n".join(lines)
-    if len(body) > COMMENT_LIMIT:
-        body = body[:COMMENT_LIMIT] + "\n\n… cut to fit a GitHub comment. See report.json."
-    return body
+    return "\n".join(lines)
 
 
 # --------------------------------------------------------------------------- cli
@@ -524,7 +489,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("pr", help="PR URL, or PR number with --repo")
     parser.add_argument("--repo", help="OWNER/REPO, when PR is a number (default: this repo)")
     parser.add_argument("--out", type=Path, default=Path("readability-report"))
-    parser.add_argument("--post", action="store_true", help="create or update the PR comment")
     parser.add_argument(
         "--min-words",
         type=int,
@@ -548,12 +512,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "report.json").write_text(json.dumps(data, indent=2) + "\n")
-    body_path = args.out / "report.md"
-    body_path.write_text(render(data) + "\n")
-    print(f"wrote {body_path} and {args.out / 'report.json'}")
-
-    if args.post:
-        print(f"posted {post_comment(pr, body_path)}")
+    (args.out / "report.md").write_text(render(data) + "\n")
+    print(f"wrote {args.out / 'report.md'} and {args.out / 'report.json'}")
     return 0
 
 

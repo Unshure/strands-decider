@@ -12,7 +12,7 @@ import re
 
 from ._common import Block, inline_markdown, unique
 
-SUFFIXES = (".md", ".markdown", ".mdx")
+SUFFIXES = (".md", ".markdown")
 NAMES = ()
 
 _HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$")

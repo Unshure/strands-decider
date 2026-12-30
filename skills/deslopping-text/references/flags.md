@@ -93,7 +93,9 @@ coined use that a reader may not know.
 ## inanimate_animate
 
 A thing or concept as the subject of a verb that usually takes a person: "the build decides".
-It is judged by the decider, and `review_pr.py` never runs it. "The function returns" and "the
+It is judged by the decider, only with E4B
+(`--model StrandsAgents/strands-decider-E4B-gemma4-v2-2611`), and `review_pr.py` never runs it.
+"The function returns" and "the
 script checks" are normal in technical writing. Fix a flag only when the verb is a metaphor
 that hides who does the action.
 

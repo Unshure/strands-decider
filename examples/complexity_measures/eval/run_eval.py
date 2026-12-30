@@ -11,7 +11,7 @@ by less than `SAME_TOLERANCE`.
 
 Start a decider server first (same shape as the main example):
 
-    strands-decider serve StrandsAgents/strands-decider-E4B-gemma4-v2-2611 --port 8099
+    strands-decider serve StrandsAgents/strands-decider-E2B-gemma4-v2-2611 --port 8099
     python examples/complexity_measures/eval/run_eval.py
 
 `STRANDS_DECIDER_URL` overrides the endpoint.
@@ -29,6 +29,7 @@ sys.path.insert(0, str(HERE.parents[2] / "skills" / "deslopping-text" / "scripts
 
 from measure import (  # noqa: E402
     BASELINE,
+    DEFAULT_MODEL,
     SPACY_MODEL,
     HttpDecider,
     NgramModel,
@@ -74,12 +75,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--no-decider", action="store_true", help="skip the two decider-judged features"
     )
+    parser.add_argument(
+        "--model", default=DEFAULT_MODEL, help="the model the decider server answers with"
+    )
     args = parser.parse_args(argv)
 
     nlp = load_nlp(args.spacy_model)
     baseline = load_baseline(args.baseline)
     warn_if_parser_differs(args.spacy_model, baseline)
-    decider = None if args.no_decider else HttpDecider()
+    decider = None if args.no_decider else HttpDecider(model=args.model)
     ngrams = load_ngrams(baseline, args.baseline)
     pairs = [json.loads(line) for line in args.dataset.read_text().splitlines() if line.strip()]
 

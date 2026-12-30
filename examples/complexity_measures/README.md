@@ -82,11 +82,17 @@ and can take minutes. `--no-decider` skips them and runs only the parse-based ch
 seconds. `--lambda-url URL` sends them to the Function URL of a
 [`deploy/lambda`](../../deploy/lambda/README.md) stack, signed with your AWS credentials (it
 needs `pip install botocore`). `--decider-url URL` uses a running `strands-decider serve`.
-`ask` uses `StrandsAgents/strands-decider-E4B-gemma4-v2-2611` unless `--model` names another,
-the model the shipped baseline's decider features and the cutoffs below were tuned on. A
-Lambda stack answers with the model it was deployed with, so one that serves another model,
-such as E2B, needs its own cutoffs. To skip the load on every call, serve E4B once with
-`strands-decider serve StrandsAgents/strands-decider-E4B-gemma4-v2-2611 --port 8099` and pass
+
+The decider is `StrandsAgents/strands-decider-E2B-gemma4-v2-2611`, the model the maintainers'
+Lambda stack serves, unless you opt in to E4B with
+`--model StrandsAgents/strands-decider-E4B-gemma4-v2-2611`. The model picks the cutoffs
+(`CUTOFFS` in `measure.py`): E2B counts a noun used as a verb at 0.2 and leaves the
+inanimate-subject check out, because it judges that question no better than chance (ROC AUC
+0.49). E4B runs both checks at 0.5. A Lambda stack names its model on `/health`, which sets the
+cutoffs; for `ask` and `--decider-url`, `--model` does. The Wikipedia baseline's decider
+features were scored with E4B, so an E2B run leaves those two features out of the comparison.
+To skip the load on every call, serve the model once with
+`strands-decider serve StrandsAgents/strands-decider-E2B-gemma4-v2-2611 --port 8099` and pass
 `--decider-url http://127.0.0.1:8099`.
 
 To have an agent run the score, fix and rescore loop, point it at
@@ -141,8 +147,10 @@ are not comparable with its Figure 5.
 
 The shipped baseline includes the decider features, scored with
 `StrandsAgents/strands-decider-E4B-gemma4-v2-2611` on MPS: one request per sentence with a
-candidate. `baseline.py` leaves them out unless you pass `--decider` with a server running.
-An earlier E2B run of the same corpus took 54 minutes on an M4 Pro; E4B is slower.
+candidate. `baseline.py` leaves them out unless you pass `--decider` with a server running,
+and `--model` names the server's model (E2B by default), which picks the cutoffs and is
+recorded as the baseline's `decider_model`. An earlier E2B run of the same corpus took 54
+minutes on an M4 Pro; E4B is slower.
 
 After a change to the parse features only, rebuild without the decider and copy the two
 decider columns from the shipped file:
@@ -179,14 +187,14 @@ and none of the right ones. The 31 still counted are 21 direct-object relatives 
 Nero wanted"), 6 with the gap after a preposition ("the world he is living in"), 2 unclear and
 2 wrong.
 
-**The decider features use `E4B-gemma4-v2-2611`.** The cutoffs were checked by hand-labelling
-hits from the fixed 10-article `--sample` (1,864 sentences); the full baseline's means are in
-the last columns:
+**The baseline's decider features use `E4B-gemma4-v2-2611`**, recorded as its `decider_model`.
+The E4B cutoffs were checked by hand-labelling hits from the fixed 10-article `--sample` (1,864
+sentences); the full baseline's means are in the last columns:
 
-| Feature | Cutoff | Sample: labelled precision | Baseline mean, per 1k sentences | Paper's student essays |
+| Feature | E4B cutoff | Sample: labelled precision | Baseline mean, per 1k sentences | Paper's student essays |
 | --- | --- | --- | --- | --- |
-| Denominal verbs (`DENOMINAL_PRESENT`) | 0.5 | 64-68% (50 hits) | 75.8 (4 of 121 articles at 0) | about 40 |
-| Inanimate subjects (`INANIMATE_PRESENT`) | 0.5 | 1 right, 4 unclear, 0 wrong (all 5 hits) | 5.5 (75 of 121 at 0) | about 15 |
+| Denominal verbs | 0.5 | 64-68% (50 hits) | 75.8 (4 of 121 articles at 0) | about 40 |
+| Inanimate subjects | 0.5 | 1 right, 4 unclear, 0 wrong (all 5 hits) | 5.5 (75 of 121 at 0) | about 15 |
 
 The paper has no Wikipedia line for these two features, so the essay figures are the nearest
 human reference, from a different genre.
@@ -400,9 +408,9 @@ Not read yet:
   docs here have twice its stacked nouns. Score docs against `docs.json`, and build a baseline
   from human writing of any other genre you score, from before 2023 where you can.
 - **Prompts and thresholds are illustrative.** The paper's classifier (Jev, a hosted API)
-  is not this decider. The cutoffs were chosen for E4B on small labelled samples; tune the
-  `noul` instructions and `INANIMATE_PRESENT` / `DENOMINAL_PRESENT` on your own labelled
-  sample, and again for any other decider model, before trusting counts at scale. Adding one
+  is not this decider. The cutoffs in `CUTOFFS` were chosen for E2B and E4B on small labelled
+  samples; tune the `noul` instructions and the cutoffs on your own labelled sample, and add
+  an entry for any other decider model, before trusting counts at scale. Adding one
   worked yes and one worked no to each question's instructions (one-shot) did not clearly
   help, so the prompts stay without them. For inanimate subjects, ROC AUC was 0.94 against 0.95,
   with the same hits at 0.5. For denominal verbs it was 0.60 against 0.56, and at 0.5 it traded

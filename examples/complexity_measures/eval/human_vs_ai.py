@@ -33,6 +33,7 @@ DATA = HERE / "human_vs_ai"
 sys.path.insert(0, str(HERE.parents[2] / "skills" / "deslopping-text" / "scripts"))
 
 from measure import (  # noqa: E402
+    DEFAULT_MODEL,
     DIFFICULTY_RATES,
     SPACY_MODEL,
     HttpDecider,
@@ -105,13 +106,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--spacy-model", default=SPACY_MODEL)
     parser.add_argument("--no-decider", action="store_true", help="skip the two decider features")
+    parser.add_argument(
+        "--model", default=DEFAULT_MODEL, help="the model the decider server answers with"
+    )
     parser.add_argument("--out", type=Path, help="also write every text's report to this file")
     args = parser.parse_args(argv)
 
     nlp = spacy.load(args.spacy_model)
     baseline = load_baseline()
     warn_if_parser_differs(args.spacy_model, baseline)
-    decider = None if args.no_decider else HttpDecider()
+    decider = None if args.no_decider else HttpDecider(model=args.model)
     ngrams = load_ngrams(baseline)
     noun_lemmas = frozenset(baseline["noun_lemmas"].split())
 

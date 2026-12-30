@@ -55,7 +55,8 @@ Run it on a file:
 The decider questions run through `strands-decider ask`, which loads the model for each call.
 `--no-decider` skips them and runs only the parse-based checks, in seconds. `--lambda-url`
 sends them to the Function URL of a `deploy/lambda` stack, signed with your AWS credentials.
-`--decider-url` uses a running `strands-decider serve` instead.
+`--decider-url` uses a running `strands-decider serve` instead. The decider is E2B unless
+`--model` opts in to E4B; the model picks the cutoffs (`CUTOFFS`).
 """
 
 from __future__ import annotations
@@ -95,22 +96,47 @@ except ImportError:  # run as a script, or imported with this directory on sys.p
     from ngrams import NgramModel, NgramScore, sentences
 
 
-DEFAULT_MODEL = "StrandsAgents/strands-decider-E4B-gemma4-v2-2611"
-"""The decider for `ask`. The cutoffs below and the baseline's decider features are for E4B:
-with E2B, the inanimate-subject question scored ROC AUC 0.49 on the labelled set."""
+E2B = "StrandsAgents/strands-decider-E2B-gemma4-v2-2611"
+E4B = "StrandsAgents/strands-decider-E4B-gemma4-v2-2611"
 
-INANIMATE_PRESENT = 0.5
-"""The inanimate-subject question's cutoff, for `E4B-gemma4-v2-2611`. On 104 hand-labelled
-candidates (Wikipedia, the vLLM design doc and a dense snippet; 12 right, 24 unclear, 68 wrong),
-the current prompt scores ROC AUC 0.95 and at 0.5 says yes to 14: 10 right, 3 unclear, 1 wrong.
-The previous prompt scored 0.89 and needed 0.85 to get 10 right with 10 wrong. The candidates
-were drawn from earlier prompts' yes answers, so recall is measured only within them."""
+DEFAULT_MODEL = E2B
+"""The decider `ask` loads, and the model the maintainers' Lambda stack serves. Pass `--model`
+with `E4B` to opt in to the larger model, which also runs the inanimate-subject check and
+scored the Wikipedia baseline's decider features."""
 
-DENOMINAL_PRESENT = 0.5
-"""The denominal question's cutoff, for `E4B-gemma4-v2-2611`. On 407 WikiText verb uses inside
-the prefilter, labelled from Clark & Clark's denominal verbs and NOMLEX's verb-first nouns, 0.5
-finds 53% of the denominal uses at 72% precision. E4B ranks them no better than E2B did (ROC
-AUC 0.56 against 0.67), and E2B needed a cutoff of 0.2 for 47% at 77%."""
+
+@dataclass(frozen=True)
+class Cutoffs:
+    """A decider model's yes-probability cutoffs. `inanimate=None` leaves that check out."""
+
+    denominal: float
+    inanimate: float | None
+
+
+CUTOFFS = {
+    E2B: Cutoffs(denominal=0.2, inanimate=None),
+    E4B: Cutoffs(denominal=0.5, inanimate=0.5),
+}
+"""Per decider model.
+
+Denominal verbs: on 407 WikiText verb uses inside the prefilter, labelled from Clark & Clark's
+denominal verbs and NOMLEX's verb-first nouns, E2B at 0.2 finds 47% of the denominal uses at
+77% precision, and E4B at 0.5 finds 53% at 72% (ROC AUC 0.67 against 0.56).
+
+Inanimate subjects: on 104 hand-labelled candidates (Wikipedia, the vLLM design doc and a dense
+snippet; 12 right, 24 unclear, 68 wrong), E4B with the current prompt scores ROC AUC 0.95 and
+at 0.5 says yes to 14: 10 right, 3 unclear, 1 wrong. E2B scores 0.49, no better than chance,
+so the check is off for it. The candidates were drawn from earlier prompts' yes answers, so
+recall is measured only within them.
+"""
+
+
+def cutoffs_for(model: str) -> Cutoffs:
+    """`CUTOFFS[model]`, or the default model's, with a warning, for a model without its own."""
+    if model not in CUTOFFS:
+        print(f"warning: no cutoffs for {model}, so using {DEFAULT_MODEL}'s", file=sys.stderr)
+    return CUTOFFS.get(model, CUTOFFS[DEFAULT_MODEL])
+
 
 BASELINE = Path(__file__).with_name("baselines") / "wikitext103.json"
 """Human reference: per-document rates and dependency-length bin weights (`baseline.py`)."""
@@ -576,12 +602,18 @@ class HttpDecider:
     throttles; three retries with a growing wait ride out both."""
 
     def __init__(
-        self, url: str | None = None, timeout: float = 120.0, concurrency: int = 1
+        self,
+        url: str | None = None,
+        timeout: float = 120.0,
+        concurrency: int = 1,
+        model: str = DEFAULT_MODEL,
     ) -> None:
+        """`model` names the model the server answers with, which picks the cutoffs."""
         url = url or os.environ.get("STRANDS_DECIDER_URL", "http://127.0.0.1:8099")
         self.url = url.rstrip("/")
         self.timeout = timeout
         self.concurrency = concurrency
+        self.model = model
 
     def _request(self, method: str, path: str, body: bytes | None) -> urllib.request.Request:
         headers = {"content-type": "application/json"} if body is not None else {}
@@ -685,13 +717,14 @@ class LambdaDecider(HttpDecider):
         return SystemExit(f"no answer from {self.url} ({exc})")
 
     def wait_until_healthy(self, timeout: float = 900.0) -> None:
-        """Call `GET /health` until it answers. After a deploy, the first answer can take
-        several minutes while a new environment reads the model files."""
+        """Call `GET /health` until it answers, and take `model` from its answer. After a
+        deploy, the first answer can take several minutes while a new environment reads the
+        model files."""
         print(f"checking {self.url}/health", file=sys.stderr)
         deadline = time.monotonic() + timeout
         while True:
             try:
-                self._call("GET", "health")
+                self.model = self._call("GET", "health").get("model") or self.model
                 return
             except SystemExit:
                 if time.monotonic() > deadline:
@@ -777,7 +810,8 @@ class Counts:
     surprisal_tokens: int = 0
     rare_word_tokens: int = 0
     denominal_verbs: int | None = None  # None when the decider was skipped
-    inanimate_animate_pairs: int | None = None
+    inanimate_animate_pairs: int | None = None  # also None when the model's check is off
+    decider_model: str | None = None
     ngram: NgramScore | None = None  # None without an n-gram reference
     hits: dict[str, list[str]] = field(default_factory=dict)
     flags: list[Flag] = field(default_factory=list)
@@ -811,8 +845,7 @@ def _flag(counts: Counts, kind: str, sent: Span, detail: str) -> None:
 def measure(
     doc: Doc,
     decider: HttpDecider | AskDecider | None,
-    inanimate_threshold: float = INANIMATE_PRESENT,
-    denominal_threshold: float = DENOMINAL_PRESENT,
+    cutoffs: Cutoffs | None = None,
     noun_lemmas: frozenset[str] | None = None,
     ngrams: NgramModel | None = None,
     ask_inanimate: bool = True,
@@ -820,10 +853,11 @@ def measure(
     """Count every feature in `doc`. With `decider=None` the two hybrid features stay None,
     and with `ngrams=None` the two n-gram features do.
 
-    `noun_lemmas` limits denominal-verb candidates to verbs with those lemmas. Inline-code
-    placeholders marked by `parse` are left out of word counts, surprisal and n-grams.
-    `ask_inanimate=False` skips only the inanimate-subject check, for text such as docstrings
-    where "Returns the..." is normal style.
+    `cutoffs` defaults to those of the decider's model. `noun_lemmas` limits denominal-verb
+    candidates to verbs with those lemmas. Inline-code placeholders marked by `parse` are left
+    out of word counts, surprisal and n-grams. `ask_inanimate=False` skips the inanimate-subject
+    check, for text such as docstrings where "Returns the..." is normal style; so does a model
+    whose cutoffs leave it out.
     """
     counts = Counts(tokens=len(doc), sentences=sum(1 for _ in doc.sents))
     placeholders = doc.user_data.get("placeholders", set())
@@ -882,8 +916,10 @@ def measure(
             )
 
     if decider is not None:
-        found = candidates(doc, ask_inanimate, noun_lemmas)
-        apply_answers(counts, found, decider.judge(found), inanimate_threshold, denominal_threshold)
+        cutoffs = cutoffs or cutoffs_for(decider.model)
+        found = candidates(doc, ask_inanimate and cutoffs.inanimate is not None, noun_lemmas)
+        apply_answers(counts, found, decider.judge(found), cutoffs)
+        counts.decider_model = decider.model
     return counts
 
 
@@ -932,17 +968,20 @@ def apply_answers(
     counts: Counts,
     found: Sequence[Candidate],
     scores: Sequence[float],
-    inanimate_threshold: float = INANIMATE_PRESENT,
-    denominal_threshold: float = DENOMINAL_PRESENT,
+    cutoffs: Cutoffs = CUTOFFS[DEFAULT_MODEL],
 ) -> None:
-    """Record every candidate the decider said yes to, and recount the two decider features."""
-    cutoff = {"inanimate_animate": inanimate_threshold, "denominal": denominal_threshold}
+    """Record every candidate the decider said yes to, and recount the two decider features.
+    With `cutoffs.inanimate=None` the inanimate-subject feature stays None."""
+    cutoff = {"inanimate_animate": cutoffs.inanimate, "denominal": cutoffs.denominal}
     for c, score in zip(found, scores, strict=True):
-        if score >= cutoff[c.kind]:
+        threshold = cutoff[c.kind]
+        if threshold is not None and score >= threshold:
             _record(counts, c.kind, c.example)
             _flag(counts, c.kind, c.sent, c.detail)
     counts.denominal_verbs = len(counts.hits.get("denominal", []))
-    counts.inanimate_animate_pairs = len(counts.hits.get("inanimate_animate", []))
+    counts.inanimate_animate_pairs = (
+        None if cutoffs.inanimate is None else len(counts.hits.get("inanimate_animate", []))
+    )
 
 
 def standardized_dependency_length(counts: Counts, weights: Sequence[float]) -> float | None:
@@ -1023,6 +1062,26 @@ def load_ngrams(baseline: Mapping[str, Any], baseline_path: Path = BASELINE) -> 
     return model
 
 
+DECIDER_RATES = ("denominal_verbs_per_1k_sentences", "inanimate_animate_pairs_per_1k_sentences")
+"""The rates the decider answers. They are compared with a baseline only when the baseline's
+decider features were scored with the same model."""
+
+
+def decider_differs(model: str | None, baseline: Mapping[str, Any]) -> bool:
+    """Whether the run's decider is not the model the baseline's decider features came from."""
+    built_with = baseline["corpus"].get("decider_model")
+    return model is not None and built_with is not None and model != built_with
+
+
+def warn_if_decider_differs(model: str | None, baseline: Mapping[str, Any]) -> None:
+    if decider_differs(model, baseline):
+        print(
+            f"warning: the decider is {model}, but the baseline's decider features were scored "
+            f"with {baseline['corpus']['decider_model']}, so the comparison leaves them out",
+            file=sys.stderr,
+        )
+
+
 def warn_if_parser_differs(spacy_model: str, baseline: Mapping[str, Any]) -> None:
     """Rates from two parsers are not comparable, so say so when they differ."""
     built_with = baseline["corpus"]["spacy_model"]
@@ -1096,7 +1155,8 @@ def report(
     words = max(counts.words, 1)
     load = reading_load(counts, weights)
     flesch = flesch_reading_ease(counts.words, counts.sentences, counts.syllables)
-    comparison = compare(doc_rates, baseline)
+    skip = DECIDER_RATES if decider_differs(counts.decider_model, baseline) else ()
+    comparison = compare({k: v for k, v in doc_rates.items() if k not in skip}, baseline)
     return {
         "size": {
             "tokens": counts.tokens,
@@ -1148,7 +1208,13 @@ def add_decider_args(parser: argparse.ArgumentParser) -> None:
         default=8,
         help="requests at once to --lambda-url or --decider-url (default 8)",
     )
-    g.add_argument("--model", default=DEFAULT_MODEL, help="decider model for `ask`")
+    g.add_argument(
+        "--model",
+        default=DEFAULT_MODEL,
+        help=f"the decider model: what `ask` loads, or what --decider-url serves, which picks "
+        f"the cutoffs. A Lambda stack names its own. Default {DEFAULT_MODEL}; pass {E4B} to "
+        "opt in to E4B",
+    )
     g.add_argument("--device", help="passed to `strands-decider ask --device`")
 
 
@@ -1161,7 +1227,7 @@ def pick_decider(args: argparse.Namespace) -> HttpDecider | AskDecider | None:
         decider.wait_until_healthy()
         return decider
     if args.decider_url:
-        return HttpDecider(args.decider_url, concurrency=args.concurrency)
+        return HttpDecider(args.decider_url, concurrency=args.concurrency, model=args.model)
     return AskDecider(args.model, args.device)
 
 
@@ -1182,6 +1248,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     nlp = load_nlp(args.spacy_model)
     baseline = load_baseline(args.baseline)
     warn_if_parser_differs(args.spacy_model, baseline)
+    warn_if_decider_differs(decider and decider.model, baseline)
     doc = parse(nlp, args.document.read_text())
     counts = measure(
         doc,

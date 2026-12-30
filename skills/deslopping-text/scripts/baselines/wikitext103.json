@@ -7,6 +7,7 @@
   "sentences": 19532,
   "spacy_model": "en_core_web_trf",
   "decider_features": true,
+  "decider_model": "StrandsAgents/strands-decider-E4B-gemma4-v2-2611",
   "ngram_reference": {
    "file": "wikitext103-ngrams.npz",
    "source": "WikiText-103 train (Wikipedia, 2016), in order, skipping baseline titles",

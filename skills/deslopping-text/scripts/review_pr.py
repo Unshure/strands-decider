@@ -66,6 +66,7 @@ from measure import (
     add_decider_args,
     apply_answers,
     candidates,
+    cutoffs_for,
     load_nlp,
     measure,
     pick_decider,
@@ -247,8 +248,9 @@ class Batch:
         found = [c for _, cs in self.jobs for c in cs]
         print(f"asking the decider {len(found)} questions", file=sys.stderr)
         scores = iter(decider.judge(found) if found else [])
+        cutoffs = cutoffs_for(decider.model)
         for counts, cs in self.jobs:
-            apply_answers(counts, cs, [next(scores) for _ in cs])
+            apply_answers(counts, cs, [next(scores) for _ in cs], cutoffs)
 
     def scored(self, job: int) -> Scored:
         counts = self.jobs[job][0]

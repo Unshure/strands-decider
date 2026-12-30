@@ -50,6 +50,8 @@ sys.path.insert(
 
 from measure import (
     BASELINE,
+    DECIDER_RATES,
+    DEFAULT_MODEL,
     DEP_LENGTH_BINS,
     MIN_WORDS,
     SPACY_MODEL,
@@ -66,9 +68,6 @@ from ngrams import NgramModel, corpus_sentences
 
 SAMPLE_SEED = 0
 """`--sample` always draws the same documents, so two prompt versions see the same text."""
-
-DECIDER_FEATURES = ("denominal_verbs_per_1k_sentences", "inanimate_animate_pairs_per_1k_sentences")
-"""The columns `--decider-from` copies."""
 
 TEXT_SUFFIXES = (".md", ".markdown", ".mdx", ".txt")
 """The files a folder argument gives."""
@@ -254,7 +253,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=BASELINE)
     parser.add_argument("--spacy-model", default=SPACY_MODEL)
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--decider", action="store_true", help="also score the decider features")
+    source.add_argument(
+        "--decider", action="store_true", help="also score the decider features with --model"
+    )
     source.add_argument(
         "--decider-from",
         type=Path,
@@ -268,6 +269,12 @@ def main(argv: list[str] | None = None) -> int:
         metavar="N",
         help="score N random documents (fixed seed) for a quick check; the bin weights and the "
         "noun-lemma prefilter still come from every document",
+    )
+    parser.add_argument(
+        "--model",
+        default=DEFAULT_MODEL,
+        help="the model the decider server answers with, which picks the cutoffs and is "
+        f"recorded in the baseline (default {DEFAULT_MODEL})",
     )
     parser.add_argument("--ngrams", type=Path, default=NGRAMS, help="n-gram reference (.npz)")
     parser.add_argument("--no-ngrams", action="store_true", help="leave the n-gram features out")
@@ -321,7 +328,7 @@ def main(argv: list[str] | None = None) -> int:
         kept = random.Random(SAMPLE_SEED).sample(kept, min(args.sample, total))
     counts = [c for _, c in kept]
     if args.decider:  # parse again rather than hold every parse in memory
-        decider, prefilter = HttpDecider(), frozenset(noun_lemmas)
+        decider, prefilter = HttpDecider(model=args.model), frozenset(noun_lemmas)
         counts = [
             measure(doc, decider, noun_lemmas=prefilter, ngrams=ngrams)
             for doc in parsed(nlp, [prepared[i] for i, _ in kept])
@@ -341,11 +348,15 @@ def main(argv: list[str] | None = None) -> int:
         "sentences": sum(c.sentences for c in counts),
         "spacy_model": args.spacy_model,
         "decider_features": args.decider or args.decider_from is not None,
+        "decider_model": args.model if args.decider else None,
         "ngram_reference": None if ngrams is None else {"file": args.ngrams.name, **ngrams.info},
     }
     if args.decider_from is not None:
         earlier = earlier_features(args.decider_from, corpus, " ".join(noun_lemmas))
-        copied = [name for name in DECIDER_FEATURES if name in earlier]
+        corpus["decider_model"] = json.loads(args.decider_from.read_text())["corpus"].get(
+            "decider_model"
+        )
+        copied = [name for name in DECIDER_RATES if name in earlier]
         features = {  # keeps the order of `rates`, so the file's diff shows only what changed
             name: features[name] if name in features else earlier[name]
             for name in per_doc[0]

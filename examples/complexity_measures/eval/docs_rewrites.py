@@ -41,6 +41,7 @@ from extractors import markdown_sections  # noqa: E402
 from human_vs_ai import win_rate  # noqa: E402
 from measure import (  # noqa: E402
     BASELINE,
+    DEFAULT_MODEL,
     DIFFICULTY_RATES,
     HttpDecider,
     load_baseline,
@@ -210,7 +211,7 @@ def score(args: argparse.Namespace) -> int:
     nlp = load_nlp(args.spacy_model)
     baseline = load_baseline(args.baseline)
     warn_if_parser_differs(args.spacy_model, baseline)
-    decider = None if args.no_decider else HttpDecider()
+    decider = None if args.no_decider else HttpDecider(model=args.model)
     ngrams = load_ngrams(baseline, args.baseline)
     noun_lemmas = frozenset(baseline["noun_lemmas"].split())
 
@@ -256,6 +257,9 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--baseline", type=Path, default=BASELINE, help="human baseline JSON")
     run.add_argument("--spacy-model", default="en_core_web_sm")
     run.add_argument("--no-decider", action="store_true", help="skip the two decider features")
+    run.add_argument(
+        "--model", default=DEFAULT_MODEL, help="the model the decider server answers with"
+    )
     run.add_argument("--out", type=Path, help="also write every pair's scores to this file")
     args = parser.parse_args(argv)
     return collect() if args.command == "collect" else score(args)

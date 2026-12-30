@@ -35,17 +35,19 @@ def nlp() -> Any:
 
 
 class StubDecider:
-    """Says yes to every question and records each request. `judge` is the server client's."""
+    """Answers every question with `score` and records each request. `judge` is the server
+    client's."""
 
     judge = m.HttpDecider.judge
     concurrency = 1
 
-    def __init__(self) -> None:
+    def __init__(self, model: str = m.E4B, score: float = 1.0) -> None:
+        self.model, self.score = model, score
         self.requests: list[tuple[str, list[dict[str, Any]]]] = []
 
     def ask(self, state: str, questions: Mapping[str, dict[str, Any]]) -> dict[str, Any]:
         self.requests.append((state, list(questions.values())))
-        return {key: {"type": "noul", "noul": 1.0} for key in questions}
+        return {key: {"type": "noul", "noul": self.score} for key in questions}
 
 
 @pytest.mark.parametrize(
@@ -122,6 +124,27 @@ def test_measure_asks_one_request_per_sentence(nlp: Any) -> None:
     )
     assert counts.denominal_verbs == 2
     assert counts.inanimate_animate_pairs is not None
+
+
+def test_e2b_uses_its_own_cutoff_and_leaves_the_inanimate_check_out(nlp: Any) -> None:
+    text = "The function swallows the error. It returns."
+    e2b = m.measure(nlp(text), StubDecider(m.E2B, score=0.3))
+    assert e2b.denominal_verbs == 2  # 0.3 clears E2B's cutoff of 0.2
+    assert e2b.inanimate_animate_pairs is None
+    assert e2b.decider_model == m.E2B
+    e4b = m.measure(nlp(text), StubDecider(m.E4B, score=0.3))
+    assert e4b.denominal_verbs == 0  # but not E4B's 0.5
+    assert e4b.inanimate_animate_pairs == 0
+
+
+def test_report_compares_decider_rates_only_with_the_same_model(nlp: Any) -> None:
+    baseline = _baseline()
+    baseline["corpus"]["decider_model"] = m.E4B
+    baseline["features"]["denominal_verbs_per_1k_sentences"] = {"values": [0.0, 100.0]}
+    counts = m.measure(nlp("The function swallows the error."), StubDecider(m.E2B))
+    assert "denominal_verbs_per_1k_sentences" not in m.report(counts, baseline)["human_comparison"]
+    counts = m.measure(nlp("The function swallows the error."), StubDecider(m.E4B))
+    assert "denominal_verbs_per_1k_sentences" in m.report(counts, baseline)["human_comparison"]
 
 
 def test_denominal_candidates_follow_the_noun_lemma_prefilter(nlp: Any) -> None:

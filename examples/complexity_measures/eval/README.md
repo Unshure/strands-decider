@@ -26,9 +26,12 @@ require the two composite scores to differ by less than `SAME_TOLERANCE`
 ## Run
 
 ```bash
-strands-decider serve StrandsAgents/strands-decider-E4B-gemma4-v2-2611 --port 8099
+strands-decider serve StrandsAgents/strands-decider-E2B-gemma4-v2-2611 --port 8099
 python examples/complexity_measures/eval/run_eval.py
 ```
+
+The eval scripts take `--model` to name the model the server answers with, which picks the
+cutoffs; pass `--model StrandsAgents/strands-decider-E4B-gemma4-v2-2611` for an E4B server.
 
 `--score relative_difficulty` ranks the pair by `relative_difficulty`, the paper's features
 placed against the human baseline, instead of `overall_difficulty`. `--baseline` names another

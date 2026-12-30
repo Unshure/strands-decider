@@ -23,19 +23,20 @@ Hybrid (parse surfaces candidates, decider judges them):
   pronoun or a noun subject is asked yes/no. Clear person pronouns are skipped.
 
 One decider request per sentence, batching every `noul` question that sentence raises, so the
-state is read once ([designs/inference.md](../../designs/inference.md#asking-many-questions-is-nearly-free)).
+state is read once ([designs/inference.md](../../../designs/inference.md#asking-many-questions-is-nearly-free)).
 
 The report has four sections: `size` (tokens/sentences/words), raw `totals` per feature, the
 per-100 / per-1k `rates` the paper reports, **Flesch Reading Ease** (higher = easier), and a
 **reading load** score — a weighted sum of absolute hits, with a per-100-words rate. Totals and
 Flesch reward shorter and syntactically simpler documents; rates alone do not.
 
-Start a server, then run the script:
+Run it on a file:
 
-    strands-decider serve StrandsAgents/strands-decider-E2B-gemma4-v2-2611 --port 8099
-    python examples/complexity_measures/measure.py
+    python skills/deslopping-text/scripts/measure.py your_document.md --show-hits
 
-`STRANDS_DECIDER_URL` overrides the endpoint (default http://127.0.0.1:8099).
+The decider questions run through `strands-decider ask`, which loads the model for each call.
+`--no-decider` skips them and runs only the parse-based checks, in seconds. `--decider-url`
+uses a running `strands-decider serve` instead (`STRANDS_DECIDER_URL` sets the default).
 """
 
 from __future__ import annotations
@@ -491,17 +492,23 @@ def measure(
         counts.dep_length_total += total
         counts.dep_length_edges += edges
 
-        long_arcs = 0
+        far: list[Token] = []
         for tok in sent:
             if tok.dep_ != "ROOT" and tok.head is not tok:
                 if abs(tok.i - tok.head.i) >= LONG_DEP_ARC:
-                    long_arcs += 1
+                    far.append(tok)
             if tok.dep_ == "relcl" and is_object_relative(tok):
                 _record(counts, "object_relative", sent.text.strip())
                 _flag(counts, "object_relative", sent, f"{tok.head.text} … {tok.text}")
-        counts.long_dep_tokens += long_arcs
-        if long_arcs >= LONG_DEP_FLAG:
-            _flag(counts, "long_dependency", sent, f"{long_arcs} words far from their head")
+        counts.long_dep_tokens += len(far)
+        if len(far) >= LONG_DEP_FLAG:
+            words = [t for t in far if not t.is_punct]
+            pairs = ", ".join(f"{t.text} -> {t.head.text}" for t in words)
+            if len(words) < len(far):
+                pairs += f", and {len(far) - len(words)} punctuation marks"
+            _flag(
+                counts, "long_dependency", sent, f"{len(far)} words far from their head ({pairs})"
+            )
         for tok in sent:
             if tok.dep_ != "compound" and any(c.dep_ == "compound" for c in tok.children):
                 if 1 + _max_compound_depth(tok) >= 3:
@@ -518,6 +525,7 @@ def measure(
                 counts.surprisal_tokens += 1
                 if s >= RARE_SURPRISAL:
                     counts.rare_word_tokens += 1
+                    _record(counts, "rare_word", tok.text)
 
     counts.object_relative_clauses = count_object_relative_clauses(doc)
     counts.stacked_noun_compounds = count_stacked_compounds(doc)
@@ -645,30 +653,45 @@ def report(counts: Counts, weights: Mapping[str, float] = LOAD_WEIGHTS) -> dict[
 # --------------------------------------------------------------------------- cli
 
 
-SAMPLE = Path(__file__).with_name("sample.txt")
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("document", nargs="?", type=Path, default=SAMPLE)
+    parser.add_argument("document", type=Path, help="the text or markdown file to score")
     parser.add_argument(
         "--spacy-model",
         default="en_core_web_sm",
         help="spaCy model name (en_core_web_trf is more accurate, heavier)",
     )
     parser.add_argument("--show-hits", action="store_true", help="print each flagged sentence")
+    parser.add_argument(
+        "--no-decider", action="store_true", help="skip the two decider checks (no model needed)"
+    )
+    parser.add_argument("--model", default=DEFAULT_MODEL, help="decider model for `ask`")
+    parser.add_argument("--device", help="passed to `strands-decider ask --device`")
+    parser.add_argument(
+        "--decider-url", help="use a running `strands-decider serve` here instead of `ask`"
+    )
     args = parser.parse_args(argv)
+
+    decider: HttpDecider | AskDecider | None = None
+    if args.decider_url:
+        decider = HttpDecider(args.decider_url)
+    elif not args.no_decider:
+        decider = AskDecider(args.model, args.device)
 
     nlp = load_nlp(args.spacy_model)
     doc = nlp(prepare(args.document.read_text()))
-    counts = measure(doc, HttpDecider())
+    counts = measure(doc, decider)
     print(json.dumps(report(counts), indent=2))
 
     if args.show_hits:
-        for kind, examples in counts.hits.items():
-            print(f"\n--- {kind} ({len(examples)}) ---")
-            for example in examples:
-                print(f"  {example}")
+        by_sentence: dict[str, list[str]] = {}
+        for f in counts.flags:
+            by_sentence.setdefault(f.sentence, []).append(f"{f.kind}: {f.detail}")
+        print(f"\n--- flagged sentences ({len(by_sentence)}) ---")
+        for sentence, reasons in by_sentence.items():
+            print(f"\n{sentence}\n  => {'; '.join(reasons)}")
+        rare = sorted({w.lower() for w in counts.hits.get("rare_word", [])})
+        print(f"\n--- rare words ({len(rare)}) ---\n{', '.join(rare)}")
     return 0
 
 

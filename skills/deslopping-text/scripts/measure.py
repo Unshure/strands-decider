@@ -88,7 +88,9 @@ except ImportError:  # run as a script, or imported with this directory on sys.p
     from ngrams import NgramModel, NgramScore, sentences
 
 
-DEFAULT_MODEL = "StrandsAgents/strands-decider-E2B-gemma4-v2-2611"
+DEFAULT_MODEL = "StrandsAgents/strands-decider-E4B-gemma4-v2-2611"
+"""The decider for `ask`. The cutoffs below and the baseline's decider features are for E4B:
+with E2B, the inanimate-subject question scored ROC AUC 0.49 on the labelled set."""
 
 INANIMATE_PRESENT = 0.5
 """The inanimate-subject question's cutoff, for `E4B-gemma4-v2-2611`. On 104 hand-labelled

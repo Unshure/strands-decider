@@ -78,10 +78,11 @@ python skills/deslopping-text/scripts/measure.py your_document.txt --no-decider 
 The two decider checks run through `strands-decider ask`, which loads the model on each call
 and can take minutes. `--no-decider` skips them and runs only the parse-based checks, in
 seconds. `--decider-url URL` uses a running `strands-decider serve` instead. `ask` uses
-`StrandsAgents/strands-decider-E2B-gemma4-v2-2611` unless `--model` names another; the shipped
-baseline's decider features and the cutoffs below are for E4B, which you can serve with
-`strands-decider serve StrandsAgents/strands-decider-E4B-gemma4-v2-2611 --port 8099` and use
-with `--decider-url http://127.0.0.1:8099`.
+`StrandsAgents/strands-decider-E4B-gemma4-v2-2611` unless `--model` names another, the model
+the shipped baseline's decider features and the cutoffs below were tuned on. To skip the load
+on every call, serve it once with
+`strands-decider serve StrandsAgents/strands-decider-E4B-gemma4-v2-2611 --port 8099` and pass
+`--decider-url http://127.0.0.1:8099`.
 
 To have an agent run the score, fix and rescore loop, point it at
 [`skills/deslopping-text/SKILL.md`](../../skills/deslopping-text/SKILL.md).

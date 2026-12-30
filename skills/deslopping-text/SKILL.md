@@ -40,7 +40,7 @@ E4B, pass `--model StrandsAgents/strands-decider-E4B-gemma4-v2-2611`, with which
 also checks for things given a mind or a will ("the function swallows the error").
 
 ```bash
-python skills/deslopping-text/scripts/measure.py draft.md --no-decider --show-hits
+python skills/deslopping-text/scripts/measure.py draft.md --no-decider --by-paragraph
 python skills/deslopping-text/scripts/review_pr.py https://github.com/OWNER/REPO/pull/N \
   --no-decider --out .context/readability
 ```
@@ -72,10 +72,12 @@ The scripts call `GET /health` first. After a deploy, the first answer can take 
 minutes. `--concurrency` (default 8) sets how many requests run at once. A 403 means the
 credentials are missing, expired or for another account.
 
-`measure.py` prints a JSON report, then each flagged sentence with its reasons, then the rare
-words. It writes inline code as the word `code`. `review_pr.py` puts the original text back in
-its report. For the fields of both reports and the file types `review_pr.py` reads, see
-[references/reports.md](references/reports.md).
+`measure.py` prints a JSON report. With `--by-paragraph` it then lists each paragraph that has
+a flag, the one with the most reading load (its weighted flags and rare words) first, with the
+reasons for each flagged sentence in it, and then the rare words. `--show-hits` lists the
+flagged sentences without their paragraphs. It writes inline code as the word `code`.
+`review_pr.py` puts the original text back in its report. For the fields of both reports and
+the file types `review_pr.py` reads, see [references/reports.md](references/reports.md).
 
 ## Reading the score
 
@@ -94,8 +96,8 @@ Copy this checklist and track progress:
 ```
 Deslop progress:
 - [ ] 1. Save a copy of the text, score it, and note the baseline score in your reply
-- [ ] 2. Sort the flags into real problems and false positives
-- [ ] 3. Rewrite the sentences with real problems, and replace filler rare words
+- [ ] 2. Sort the flags of each listed paragraph into real problems and false positives
+- [ ] 3. Rewrite each paragraph with a real problem as a whole, in the order listed
 - [ ] 4. Score again with the same options, and check the new flags too
 - [ ] 5. Run check_facts.py on the copy and the new text, then read the new text in full
 - [ ] 6. Stop, or go back to step 2
@@ -104,9 +106,13 @@ Deslop progress:
 **Step 2.** For each flag kind, [references/flags.md](references/flags.md) says what it means,
 how to fix it, and which flags are usually false positives. Product names ("AWS Lambda
 function") and parser mistakes are false positives. Do not rewrite them. A long-dependency
-flag is real at 5 or more words; at 3 or 4, fix it only if the sentence is hard to read.
+flag is real at 5 or more words; at 3 or 4, fix it only if the sentence is hard to read. A
+paragraph needs a rewrite when at least one of its flags is real.
 
-**Step 3.** Fix the reason in the flag. Do not rewrite the whole text.
+**Step 3.** Rewrite each paragraph with a real problem as a whole, starting with the one that
+holds the most reading load. You can reorder, split or join its sentences and change its
+words, as long as the rewrite follows the rules below. Fix the reason in each real flag. In
+the other paragraphs, only replace filler rare words.
 
 - Long-range dependencies: the flag lists each far word and the word it attaches to, as
   `word -> head`. Bring each pair closer: split the sentence where a new action starts, or
@@ -134,7 +140,7 @@ Every rewrite also follows these rules:
 These rules adapt the ones in [bro-skill](https://github.com/luchasarie/bro-skill) (MIT).
 
 **Step 4.** The score should go down. A fix can move a long dependency to a new place instead
-of removing it, so check the flags on the sentences you wrote, too. If the score goes up, read
+of removing it, so check the flags on the paragraphs you wrote, too. If the score goes up, read
 the change again: plain words with many syllables can lower Flesch even when the text is
 easier to read.
 

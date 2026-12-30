@@ -249,6 +249,56 @@ def test_measure_without_decider_leaves_hybrid_features_out(nlp: Any) -> None:
     assert report["short_document"] is True
 
 
+@pytest.fixture(scope="module")
+def md_nlp() -> Any:
+    """The pipeline `measure.py` runs: `en_core_web_sm` with `markdown_paragraphs`."""
+    try:
+        return m.load_nlp("en_core_web_sm")
+    except SystemExit:
+        pytest.skip("en_core_web_sm is not installed")
+
+
+PAGE = (
+    "# Setup\n\n"
+    "The cache that the loader fills is read-only. Run `make` first.\n\n"
+    "- The build step writes the page cache drop file.\n"
+    "- Done.\n\n"
+    "```sh\nmake\n```\n\n"
+    "The service, which the team, when it starts, configures from the disk the build wrote, "
+    "reads the settings that the operator, after the upgrade that the vendor shipped, changed.\n"
+)
+
+
+def test_paragraphs_are_the_markdown_blocks_and_add_up_to_the_page(md_nlp: Any) -> None:
+    doc = m.parse(md_nlp, PAGE)
+    found = m.paragraphs(doc)
+    assert [" ".join(p.text.split()) for p in found] == [
+        "Setup",
+        "The cache that the loader fills is read-only. Run code first.",
+        "The build step writes the page cache drop file.",
+        "Done.",
+        "The service, which the team, when it starts, configures from the disk the build wrote, "
+        "reads the settings that the operator, after the upgrade that the vendor shipped, changed.",
+    ]
+    whole, parts = m.measure(doc, None), [m.measure_paragraph(doc, p) for p in found]
+    assert [f for c in parts for f in c.flags] == whole.flags
+    for name in ("words", "rare_word_tokens", "long_dep_tokens", "object_relative_clauses"):
+        assert sum(getattr(c, name) for c in parts) == getattr(whole, name), name
+
+
+def test_format_paragraphs_puts_the_most_reading_load_first(md_nlp: Any) -> None:
+    lines = m.format_paragraphs(m.parse(md_nlp, PAGE)).splitlines()
+    assert lines[0] == "--- paragraphs with flags, most reading load first (3 of 5) ---"
+    heads = [i for i, line in enumerate(lines) if line.startswith("[")]
+    assert [lines[i + 1].split(",")[0] for i in heads] == [
+        "The service",
+        "The build step writes the page cache drop file.",
+        "The cache that the loader fills is read-only. Run code first.",
+    ]
+    assert lines[heads[1]].startswith("[2] 9 words, load ")
+    assert lines[heads[1] + 2].startswith('  - "The build step writes the page cache drop …": ')
+
+
 def _baseline() -> dict[str, Any]:
     return {
         "corpus": {"name": "test"},

@@ -52,6 +52,9 @@ Run it on a file:
 
     python skills/deslopping-text/scripts/measure.py your_document.md --show-hits
 
+`--show-hits` lists the flagged sentences, and `--by-paragraph` the paragraphs that hold them,
+the one with the most reading load first.
+
 The decider questions run through `strands-decider ask`, which loads the model for each call.
 `--no-decider` skips them and runs only the parse-based checks, in seconds. `--lambda-url`
 sends them to the Function URL of a `deploy/lambda` stack, signed with your AWS credentials.
@@ -268,14 +271,37 @@ def parse(nlp: Any, text: str) -> Doc:
     return mark_placeholders(nlp(clean), starts)
 
 
+def _after_paragraph_break(tok: Token) -> bool:
+    """True for the first word after a blank line."""
+    if tok.i == 0 or tok.is_space:
+        return False
+    prev = tok.doc[tok.i - 1]
+    return prev.is_space and prev.text.count("\n") >= 2
+
+
 @Language.component("markdown_paragraphs")
 def markdown_paragraphs(doc: Doc) -> Doc:
     """Start a sentence after every paragraph break, before the parser picks the rest."""
     for tok in doc[1:]:
-        prev = doc[tok.i - 1]
-        if prev.is_space and prev.text.count("\n") >= 2 and not tok.is_space:
+        if _after_paragraph_break(tok):
             tok.is_sent_start = True
     return doc
+
+
+def paragraphs(doc: Doc) -> list[Span]:
+    """The paragraphs of a parsed `doc`, without the whitespace around them. `strip_markdown`
+    makes each heading, list item and quote line a paragraph of its own, and a paragraph break
+    always starts a sentence, so no sentence spans two paragraphs."""
+    bounds = [0, *(tok.i for tok in doc if _after_paragraph_break(tok)), len(doc)]
+    spans = []
+    for start, end in pairwise(bounds):
+        while start < end and doc[start].is_space:
+            start += 1
+        while end > start and doc[end - 1].is_space:
+            end -= 1
+        if start < end:
+            spans.append(doc[start:end])
+    return spans
 
 
 def load_nlp(name: str) -> Language:
@@ -923,6 +949,16 @@ def measure(
     return counts
 
 
+def measure_paragraph(doc: Doc, paragraph: Span) -> Counts:
+    """`measure` on one paragraph of `doc`, with its parse, without the decider or n-grams."""
+    sub = paragraph.as_doc()
+    placeholders = doc.user_data.get("placeholders", set())
+    sub.user_data["placeholders"] = {
+        i - paragraph.start for i in placeholders if paragraph.start <= i < paragraph.end
+    }
+    return measure(sub, None)
+
+
 @dataclass(frozen=True)
 class Candidate:
     """One yes/no question for the decider about one word or pair in one sentence."""
@@ -1231,6 +1267,36 @@ def pick_decider(args: argparse.Namespace) -> HttpDecider | AskDecider | None:
     return AskDecider(args.model, args.device)
 
 
+def format_paragraphs(doc: Doc) -> str:
+    """Each paragraph of `doc` that has a flag, the one with the most reading load first, with
+    its share of the page's load, its flags and its rare words. Without the decider checks."""
+    scored = [(p, measure_paragraph(doc, p)) for p in paragraphs(doc)]
+    total = sum(reading_load(counts) for _, counts in scored) or 1.0
+    flagged = sorted((pc for pc in scored if pc[1].flags), key=lambda pc: -reading_load(pc[1]))
+    lines = [
+        f"--- paragraphs with flags, most reading load first ({len(flagged)} of {len(scored)}) ---"
+    ]
+    for n, (paragraph, counts) in enumerate(flagged, 1):
+        load = reading_load(counts)
+        lines += [
+            "",
+            f"[{n}] {counts.rate_words} words, load {load:.1f}, "
+            f"{100 * load / total:.0f}% of the page's load",
+            " ".join(paragraph.text.split()),
+        ]
+        by_sentence: dict[str, list[str]] = {}
+        for f in counts.flags:
+            by_sentence.setdefault(f.sentence, []).append(f"{f.kind}: {f.detail}")
+        for sentence, reasons in by_sentence.items():
+            words = sentence.split()
+            start = " ".join(words[:8]) + (" …" if len(words) > 8 else "")
+            lines.append(f'  - "{start}": {"; ".join(reasons)}')
+        rare = sorted({w.lower() for w in counts.hits.get("rare_word", [])})
+        if rare:
+            lines.append(f"  rare words: {', '.join(rare)}")
+    return "\n".join(lines)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("document", type=Path, help="the text or markdown file to score")
@@ -1241,6 +1307,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--baseline", type=Path, default=BASELINE, help="human baseline JSON")
     parser.add_argument("--show-hits", action="store_true", help="print each flagged sentence")
+    parser.add_argument(
+        "--by-paragraph",
+        action="store_true",
+        help="print each paragraph that has a flag, the one with the most reading load first, "
+        "and the rare words",
+    )
     add_decider_args(parser)
     args = parser.parse_args(argv)
     decider = pick_decider(args)
@@ -1265,6 +1337,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"\n--- flagged sentences ({len(by_sentence)}) ---")
         for sentence, reasons in by_sentence.items():
             print(f"\n{sentence}\n  => {'; '.join(reasons)}")
+    if args.by_paragraph:
+        print(f"\n{format_paragraphs(doc)}")
+    if args.show_hits or args.by_paragraph:
         rare = sorted({w.lower() for w in counts.hits.get("rare_word", [])})
         print(f"\n--- rare words ({len(rare)}) ---\n{', '.join(rare)}")
     return 0

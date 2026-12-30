@@ -24,18 +24,10 @@ import json
 import sys
 from pathlib import Path
 
-import spacy
-
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-from measure import (  # noqa: E402
-    HttpDecider,
-    measure,
-    report,
-    strip_fenced_code,
-    strip_inline_code,
-)
+from measure import HttpDecider, load_nlp, measure, prepare, report  # noqa: E402
 
 SAME_TOLERANCE = 0.15
 """`overall_difficulty` points. Scores closer than this count as a `same` verdict.
@@ -53,7 +45,7 @@ def predict(score_a: float, score_b: float) -> str:
 
 
 def score(nlp, decider: HttpDecider, path: Path) -> dict:
-    doc = nlp(strip_inline_code(strip_fenced_code(path.read_text())))
+    doc = nlp(prepare(path.read_text()))
     return report(measure(doc, decider))
 
 
@@ -63,14 +55,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--spacy-model", default="en_core_web_sm")
     args = parser.parse_args(argv)
 
-    try:
-        nlp = spacy.load(args.spacy_model)
-    except OSError as exc:
-        raise SystemExit(
-            f"spaCy model '{args.spacy_model}' is not installed. Run:\n"
-            f"    python -m spacy download {args.spacy_model}"
-        ) from exc
-
+    nlp = load_nlp(args.spacy_model)
     decider = HttpDecider()
     pairs = [json.loads(line) for line in args.dataset.read_text().splitlines() if line.strip()]
 

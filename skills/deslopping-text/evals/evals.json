@@ -5,7 +5,7 @@
     "files": ["examples/complexity_measures/eval/data/policy-formal.md"],
     "expected_behavior": [
       "Runs measure.py with --no-decider and --by-paragraph on the original and saves the baseline score",
-      "Rewrites each flagged paragraph with a real problem as a whole, and keeps every rule, condition and number from the original",
+      "Rewrites each listed paragraph as a whole in plain words, and keeps every rule, condition and number from the original",
       "Scores the rewrite with the same options, and its overall_difficulty is lower than the baseline",
       "Runs check_facts.py on a copy of the original and the rewrite, and reports what it found",
       "Reports the score before and after, and does not cut the text into choppy fragments"

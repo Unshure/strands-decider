@@ -12,11 +12,14 @@ sentence followed by `=> kind: detail` for each reason, and then the rare words.
 | `reading_load_per_100_words` | the weighted flag counts per 100 words |
 | `reading_load` | the weighted flag counts for the whole text, so longer texts score higher |
 | `totals` | the count of each feature |
-| `rates` | the paper's rates per 100 sentences or per 1,000 tokens |
+| `rates` | the paper's rates per 1,000 words or per 1,000 sentences |
+| `human_comparison` | each rate placed among the human documents in the baseline: `scripts/baselines/wikitext103.json`, or another named with `--baseline`, such as `docs.json` for software docs |
+| `relative_difficulty` | the mean of those placements, in standard-normal units: 0 is a typical human document, and higher is harder to read |
+| `short_document` | true under 200 words, where a few hits swing every rate |
 | `size` | the tokens, sentences and words scored |
 
-Before scoring, `measure.py` removes fenced code, markdown markers and HTML, and replaces each
-inline code span with the word `code`.
+Before scoring, `measure.py` removes fenced code, front matter, tables, images, link targets,
+markdown markers and HTML, and replaces each inline code span with the word `code`.
 
 ## review_pr.py
 

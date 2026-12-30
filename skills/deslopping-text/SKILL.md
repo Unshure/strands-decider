@@ -33,7 +33,9 @@ python -m spacy download en_core_web_sm
 The paths are from the repository root. Use `--no-decider` in the rewrite loop: it finishes in
 seconds. The decider adds the noun-used-as-a-verb check, whose flags have mostly been wrong
 ([references/flags.md](references/flags.md#denominal)). Without a Lambda stack it takes
-minutes.
+minutes. The decider is E2B, the model the Lambda stack serves; only if the user asks for
+E4B, pass `--model StrandsAgents/strands-decider-E4B-gemma4-v2-2611`, with which `measure.py`
+also checks for things given a mind or a will ("the function swallows the error").
 
 ```bash
 python skills/deslopping-text/scripts/measure.py draft.md --no-decider --show-hits

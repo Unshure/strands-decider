@@ -1,4 +1,4 @@
-"""Evaluate `skills/deslopping-text/scripts/measure.py` against a labelled set of before/after pairs.
+"""Evaluate `examples/complexity_measures/measure.py` against a labelled set of before/after pairs.
 
 Each line of `dataset.jsonl` is one pair:
 
@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[2] / "skills" / "deslopping-text" / "scripts"))
+sys.path.insert(0, str(HERE.parent))
 
 from measure import HttpDecider, load_nlp, measure, prepare, report  # noqa: E402
 

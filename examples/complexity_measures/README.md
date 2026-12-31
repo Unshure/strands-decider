@@ -2,9 +2,12 @@
 
 **Experimental.** Written to be read rather than deployed.
 
-The code lives in the [`deslopping-text` skill](../../skills/deslopping-text/SKILL.md), in
-`skills/deslopping-text/scripts/`, so an agent can run it from the skill. This folder holds
-the eval set, the sample text and the proposal for a GitHub workflow.
+This folder holds the scorer (`measure.py`), a PR review CLI built on it (`review_pr.py`), the
+eval set, the sample text and the proposal for a GitHub workflow. The file-type extractors and
+the GitHub helpers that `review_pr.py` uses live in the
+[`deslopping-text` skill](../../skills/deslopping-text/SKILL.md), in
+`skills/deslopping-text/scripts/`. For what each flag means and how to fix it, see
+[flags.md](flags.md); for the fields of both reports, see [reports.md](reports.md).
 
 `measure.py` scores a text on six psycholinguistic complexity features from
 [Clark, Martin & Mahowald (2026), *Why is AI-generated language so hard to understand?*](https://arxiv.org/html/2610.29162v1).
@@ -37,8 +40,8 @@ python -m spacy download en_core_web_sm
 ## Run
 
 ```bash
-python skills/deslopping-text/scripts/measure.py examples/complexity_measures/sample.txt
-python skills/deslopping-text/scripts/measure.py your_document.txt --show-hits
+python examples/complexity_measures/measure.py examples/complexity_measures/sample.txt
+python examples/complexity_measures/measure.py your_document.txt --show-hits
 ```
 
 The two decider checks run through `strands-decider ask`, which loads the model on each call
@@ -46,9 +49,6 @@ and can take minutes. `--no-decider` skips them and runs only the parse-based ch
 seconds. `--lambda-url URL` sends them to the Function URL of a
 [`deploy/lambda`](../../deploy/lambda/README.md) stack, signed with your AWS credentials (it
 needs `pip install botocore`). `--decider-url URL` uses a running `strands-decider serve`.
-
-To have an agent run the score, fix and rescore loop, point it at
-[`skills/deslopping-text/SKILL.md`](../../skills/deslopping-text/SKILL.md).
 
 ## What you get
 
@@ -91,7 +91,7 @@ rare words, so you can judge the prompts and thresholds yourself.
 `review_pr.py` scores the docs and comments a GitHub PR adds or changes:
 
 ```bash
-python skills/deslopping-text/scripts/review_pr.py https://github.com/OWNER/REPO/pull/123
+python examples/complexity_measures/review_pr.py https://github.com/OWNER/REPO/pull/123
 ```
 
 It writes `readability-report/report.md` and `report.json`. It reads the PR with the `gh`

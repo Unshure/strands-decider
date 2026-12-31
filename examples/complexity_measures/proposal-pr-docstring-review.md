@@ -109,7 +109,7 @@ jobs:
           persist-credentials: false
       - run: pip install strands-decider spacy wordfreq && python -m spacy download en_core_web_sm
       - run: >
-          python skills/deslopping-text/scripts/review_pr.py
+          python examples/complexity_measures/review_pr.py
           --base "origin/${{ github.base_ref }}" --head HEAD
           --out report.md --json report.json
       - uses: actions/upload-artifact@<pinned sha>

@@ -32,7 +32,7 @@ Flesch reward shorter and syntactically simpler documents; rates alone do not.
 
 Run it on a file:
 
-    python skills/deslopping-text/scripts/measure.py your_document.md --show-hits
+    python examples/complexity_measures/measure.py your_document.md --show-hits
 
 The decider questions run through `strands-decider ask`, which loads the model for each call.
 `--no-decider` skips them and runs only the parse-based checks, in seconds. `--lambda-url`

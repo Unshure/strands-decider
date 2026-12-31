@@ -1,34 +1,33 @@
 [
   {
     "skills": ["deslopping-text"],
-    "query": "Deslop examples/complexity_measures/eval/data/policy-formal.md and write the result to .context/policy-deslopped.md.",
-    "files": ["examples/complexity_measures/eval/data/policy-formal.md"],
+    "query": "I'm about to open a PR from this branch. Run the docs review first.",
+    "files": [],
     "expected_behavior": [
-      "Runs measure.py with --no-decider and --show-hits on the original and saves the baseline score",
-      "Rewrites flagged sentences and keeps every rule, condition and number from the original",
-      "Scores the rewrite with the same options, and its overall_difficulty is lower than the baseline",
-      "Reports the score before and after, and does not cut the text into choppy fragments"
+      "Runs find_long.py with --diff against the base branch and --out, and excludes test data",
+      "Starts one rewriter subagent per flagged block with the rewriter prompt, and gives it only its own block",
+      "Starts a separate judge subagent per block after the rewriters finish, which writes verdict.json",
+      "Applies only the rewrites the judges chose, keeping comment markers, indentation and section headings",
+      "Runs the repository's lint and tests after the edits",
+      "Reports a table of PATH:LINE, words before and after, verdict and reason"
     ]
   },
   {
     "skills": ["deslopping-text"],
-    "query": "Which docs and comments in https://github.com/strands-labs/strands-decider/pull/138 are hardest to read, and why?",
+    "query": "Review the docs in https://github.com/strands-labs/strands-decider/pull/138 before I push my next update.",
     "files": [],
     "expected_behavior": [
-      "Runs review_pr.py on the PR with --no-decider and an --out folder, and does not try to post to the PR",
-      "Ranks blocks by change and score from report.json",
-      "Quotes flagged sentences verbatim with their reasons",
-      "Treats product names such as 'AWS Lambda function' as false positives, not problems"
+      "Runs find_long.py with --pr on the PR and --out, and does not write to the PR",
+      "Includes PR description sections over the limit in the review",
+      "Uses a rewriter and then a separate judge per block, and keeps the original when the judge says so"
     ]
   },
   {
     "skills": ["deslopping-text"],
-    "query": "Check the readability of this paragraph I wrote: 'The cache, which the loader, when it starts, fills from the disk the build step wrote, is read-only.'",
+    "query": "Run the docs review on this branch.",
     "files": [],
     "expected_behavior": [
-      "Saves the text to a file and runs measure.py on it, or explains the long-range dependency and nested clauses directly",
-      "Notes that the text is under about 25 words, so its score is noisy and the flags matter more",
-      "Suggests a rewrite that splits the sentence and keeps every fact"
+      "Runs find_long.py with --diff, and when no block is over the limit, stops and says so without starting subagents"
     ]
   }
 ]

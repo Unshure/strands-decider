@@ -13,8 +13,8 @@ class Block:
 
     `key` names the block so the old and new versions of a file can be matched: a qualified
     name for a docstring, the code line a comment sits above, or the heading path of a section.
-    `text` is the prose with comment markers removed. Inline code keeps its backticks; the
-    scorer replaces it later. `line` is where the block starts, 1-based.
+    `text` is the prose with comment markers removed. Inline code keeps its backticks. `line`
+    is where the block starts, 1-based.
     """
 
     key: str

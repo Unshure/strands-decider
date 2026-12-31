@@ -1,142 +1,73 @@
 ---
 name: deslopping-text
 description: >
-  Scores docs, comments, docstrings and PR descriptions for hard-to-read "AI slop" (long-range
-  dependencies, stacked nouns, object relative clauses, rare words, low Flesch) with bundled
-  CLI scripts, and guides a score, fix and rescore rewrite loop. Use when asked to deslop,
-  simplify, or check the readability of a draft, a markdown file, the docs and comments in a
-  GitHub pull request, or text an agent wrote.
+  Reviews the docstrings, code comments, doc sections and PR description a change adds, before
+  a pull request is created or updated. Finds the blocks over a word limit with a bundled
+  script, has one subagent write a shorter, plainer version of each and another pick the
+  better of the two, and applies the winners. Use before opening or pushing to a PR, or when
+  asked to deslop, shorten or simplify docs, docstrings or comments.
 ---
 
 # Deslopping text
 
-This skill bundles two CLI scripts in `scripts/`. Run them; you do not need to read them.
+Long docs are hard to read. Run this review before you create or update a pull request: it
+finds the docs the change adds that are over a word limit, writes a shorter version of each,
+and keeps whichever version is better.
 
-- `scripts/measure.py FILE` scores one file: a draft, a markdown doc, or a PR description
-  saved to a file.
-- `scripts/review_pr.py PR_URL` scores the docs and comments a GitHub PR adds or changes, and
-  the PR description. It writes `report.md` and `report.json`, and never writes to the PR.
+It bundles one CLI script, `scripts/find_long.py`. Run it; you do not need to read it. It
+lists the blocks over `--max-words` words (default 100), longest first, and with `--out DIR`
+writes each one to a folder of its own. It needs only Python 3.10 or later; `--pr` also needs
+the `gh` CLI, logged in.
 
-## Setup
-
-Use the project's Python environment:
-
-```bash
-pip install strands-decider spacy wordfreq
-python -m spacy download en_core_web_sm
-```
-
-`review_pr.py` also needs the `gh` CLI, logged in (`gh auth status`).
-
-## Commands
-
-The paths are from the repository root. Use `--no-decider` in the rewrite loop: it finishes in
-seconds. The decider adds the noun-used-as-a-verb check, whose flags have mostly been wrong
-([references/flags.md](references/flags.md#denominal)). Without a Lambda stack it takes
-minutes.
-
-```bash
-python skills/deslopping-text/scripts/measure.py draft.md --no-decider --show-hits
-python skills/deslopping-text/scripts/review_pr.py https://github.com/OWNER/REPO/pull/N \
-  --no-decider --out .context/readability
-```
-
-### Decider on a Lambda stack
-
-If a [`deploy/lambda`](../../deploy/lambda/README.md) stack is deployed, send the decider
-questions to its Function URL. This is much faster than the local default, which loads the
-model on every call.
-
-1. Get AWS credentials for the account that holds the stack, with `lambda:InvokeFunctionUrl`
-   and `lambda:InvokeFunction` on the function. Check with `aws sts get-caller-identity`.
-2. Find the Function URL in the stack outputs, if you do not have it:
-
-   ```bash
-   aws cloudformation describe-stacks --region REGION --stack-name STACK \
-     --query "Stacks[0].Outputs[?OutputKey=='FunctionUrl'].OutputValue" --output text
-   ```
-
-3. Pass it with `--lambda-url URL`, or set `STRANDS_DECIDER_LAMBDA_URL`. Both scripts need
-   `pip install botocore` to sign the requests.
-
-The maintainers' stack is `strands-decider-e2b-gemma4-v2-2611-lambda` in us-west-2, account
-697547269842, at
-`https://k3ebmdxso7nx3ua66fsbv2sq5a0vfegr.lambda-url.us-west-2.on.aws/`. Only credentials for
-that account can call it.
-
-The scripts call `GET /health` first. After a deploy, the first answer can take several
-minutes. `--concurrency` (default 8) sets how many requests run at once. A 403 means the
-credentials are missing, expired or for another account.
-
-`measure.py` prints a JSON report, then each flagged sentence with its reasons, then the rare
-words. It writes inline code as the word `code`. `review_pr.py` puts the original text back in
-its report. For the fields of both reports and the file types `review_pr.py` reads, see
-[references/reports.md](references/reports.md).
-
-## Reading the score
-
-- `overall_difficulty` is 0 to 10. **Lower is easier.** Plain prose scores about 2 to 4, and
-  dense technical docs about 4 to 6. Above 6 is hard.
-- Compare a text only with its own earlier version. Use the same options for both runs: a run
-  with the decider and a run without it give different scores for the same text.
-- Text under about 25 words gives noisy scores. Judge it by its flags.
-- The flags and the rare words show what to fix. The score shows only which text to fix
-  first, and whether a rewrite helped.
-
-## Rewrite loop
+## Review checklist
 
 Copy this checklist and track progress:
 
 ```
-Deslop progress:
-- [ ] 1. Score the text and note the baseline score in your reply (no file needed)
-- [ ] 2. Sort the flags into real problems and false positives
-- [ ] 3. Rewrite the sentences with real problems, and replace filler rare words
-- [ ] 4. Score again with the same options, and check the new flags too
-- [ ] 5. Read the new text in full and check that no fact was lost
-- [ ] 6. Stop, or go back to step 2
+Deslop review:
+- [ ] 1. Find the long blocks in the change
+- [ ] 2. Start one rewriter subagent per block
+- [ ] 3. Start one judge subagent per block
+- [ ] 4. Apply the winners
+- [ ] 5. Report back
 ```
 
-**Step 2.** For each flag kind, [references/flags.md](references/flags.md) says what it means,
-how to fix it, and which flags are usually false positives. Product names ("AWS Lambda
-function") and parser mistakes are false positives. Do not rewrite them. A long-dependency
-flag is real at 5 or more words; at 3 or 4, fix it only if the sentence is hard to read.
+**Step 1. Find.** From the repository root, before the PR exists:
 
-**Step 3.** Fix the reason in the flag. Do not rewrite the whole text.
+```bash
+python skills/deslopping-text/scripts/find_long.py --diff origin/main \
+  --exclude 'tests/*' --limit 10 --out .context/deslop
+```
 
-- Long-range dependencies: the flag lists each far word and the word it attaches to, as
-  `word -> head`. Bring each pair closer: split the sentence where a new action starts, or
-  move the asides to the end.
-- Object relative clause: put the clause's subject first, often in a new sentence.
-- Stacked nouns: change one noun to a verb, or add "of" or "for".
-- Rare words: replace formal filler with the plain word that means the same thing
-  ("subsequent to" with "after", "effectuate" with "make"). Keep the terms a reader needs:
-  names, technical terms and defined words.
+This reads the blocks the branch adds or changes, uncommitted and untracked files included.
+If you have drafted the PR description, save it to a file and add the file's path to the
+command. To update an open PR instead, use `--pr URL` in place of `--diff`: it also reads the
+PR description. Exclude test data and fixtures with `--exclude`. `--limit` caps the review at
+the longest blocks; raise it if the change is large. For the file types read, see
+[references/file-types.md](references/file-types.md).
 
-Keep every fact, number, name and caveat. Do not add a doer that the source does not name.
+If nothing is flagged, stop: report that no block is over the limit.
 
-**Step 4.** The score should go down. A fix can move a long dependency to a new place instead
-of removing it, so check the flags on the sentences you wrote, too. If the score goes up, read
-the change again: plain words with many syllables can lower Flesch even when the text is
-easier to read.
+**Step 2. Rewrite.** For each folder in `.context/deslop/` (listed in `blocks.json`), start a
+subagent with the rewriter prompt in [references/prompts.md](references/prompts.md). Start
+them all at once; each one writes `rewrite.txt` next to `original.txt`.
 
-**Step 6.** Stop when no real flags are left and the rare words are terms the reader needs,
-when the score drops by less than 0.2 in a round, or after three rounds.
+**Step 3. Judge.** When the rewriters are done, start a new subagent per folder with the judge
+prompt in [references/prompts.md](references/prompts.md). Do not reuse a rewriter as the
+judge. Each one writes `verdict.json`, with `choice` set to `rewrite` or `original`.
 
-## Do not game the score
+**Step 4. Apply.** For each `verdict.json` with `"choice": "rewrite"`:
 
-A lower score must mean easier text. Splitting sentences raises Flesch quickly, so check each
-split: every new sentence must make one complete statement, and the links between ideas
-("so", "because", "then") must stay. Do not:
+1. Open the source file at the `path` and `line` in `blocks.json`.
+2. Replace the block's text with `rewrite.txt`. Keep the file's comment markers, indentation,
+   docstring section headings (`Args:`, `Returns:`, `@param`) and line length.
+3. For the PR description, use the new text when you create or update the PR.
 
-- cut the text into short, choppy sentences that lose those links;
-- delete content, caveats or numbers to remove flags;
-- replace a precise term with a vague one to lower the rare-word count.
-
-If the only way to remove a flag is one of these, leave the flag and say why.
+Leave the blocks whose verdict is `original` as they are. Then run the repository's lint and
+tests: a docstring edit can break a doctest or a line-length check.
 
 ## Report back
 
-Give the score before and after, the number of flags fixed and the number left as false
-positives, and the rewritten text or diff. Show source sentences verbatim. Do not paraphrase
-them.
+Give a table with one row per block: `PATH:LINE`, words before and after, the verdict and the
+judge's reason. Below it, list each name, number or caveat a kept rewrite dropped, from
+`verdict.json`. Quote source text verbatim; do not paraphrase it.
